@@ -22,8 +22,9 @@ lsof -ti:8000 | xargs kill -9 2>/dev/null
 #    -i prevent idle sleep
 #    -m prevent disk idle sleep
 #    -s prevent system sleep (AC power only)
+PY=$("$PROJ/find-python.sh") || exit 1
 cd "$PROJ/backend"
-caffeinate -dims python3 -m uvicorn main:app \
+caffeinate -dims "$PY" -m uvicorn main:app \
   --host 127.0.0.1 --port 8000 \
   >> /tmp/next-backend.log 2>&1 &
 

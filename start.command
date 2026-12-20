@@ -1,6 +1,7 @@
 #!/bin/bash
+PY=$("$(dirname "$0")/find-python.sh") || exit 1
 cd "$(dirname "$0")/backend"
-python3 -m uvicorn main:app --reload --port 8000 &
+"$PY" -m uvicorn main:app --reload --port 8000 &
 
 cd "$(dirname "$0")/frontend"
 npm run dev &
