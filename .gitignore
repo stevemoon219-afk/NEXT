@@ -1,0 +1,15 @@
+# secrets / machine-local
+.env
+.env.*
+.tailscale-url
+.claude/settings.local.json
+.claude/council-cache/
+
+# dependencies / build output
+node_modules/
+dist/
+Pods/
+__pycache__/
+*.pyc
+*.log
+.DS_Store

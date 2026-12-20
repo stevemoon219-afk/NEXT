@@ -1,0 +1,503 @@
+"""
+NEXT tool registry.
+
+Register a tool with the @tool decorator; the model sees every registered
+tool (minus config `disabled_tools`) and execute() dispatches by name.
+Sync functions run in a worker thread so they never block the event loop.
+
+Extensions: any *.py in backend/tools_ext/ is imported at startup and can
+register its own tools with the same decorator — no edits here needed.
+"""
+import asyncio
+import importlib.util
+import inspect
+import json
+import os
+import re
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+import requests
+
+import config
+
+# ── Paths ─────────────────────────────────────────────────────────────────────
+OBSIDIAN_VAULT = Path(os.getenv(
+    "OBSIDIAN_VAULT_PATH",
+    os.path.expanduser("~/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian"),
+))
+SYSTEM_PROMPT_PATH = Path(__file__).parent / "system_prompt.md"
+MODES_DIR          = Path(__file__).parent / "prompts" / "modes"
+EXT_DIR            = Path(__file__).parent / "tools_ext"
+
+
+def _default_folder() -> str:
+    return config.get().get("obsidian_folder", "AI")
+
+
+# ── Registry ──────────────────────────────────────────────────────────────────
+REGISTRY: dict[str, dict] = {}
+
+
+def tool(name: str, description: str, params: dict | None = None,
+         required: list[str] | None = None, strict: bool = False):
+    """Register fn as a model-callable tool.
+
+    params: JSON-schema properties dict. Function kwargs must match its keys.
+    """
+    spec = {
+        "name": name,
+        "description": description,
+        "input_schema": {
+            "type": "object",
+            "properties": params or {},
+            "required": required or [],
+        },
+    }
+    if strict:
+        spec["strict"] = True
+        spec["input_schema"]["additionalProperties"] = False
+
+    def deco(fn):
+        REGISTRY[name] = {"spec": spec, "fn": fn, "async": inspect.iscoroutinefunction(fn)}
+        return fn
+    return deco
+
+
+def tool_specs(disabled: list[str] | None = None) -> list[dict]:
+    """Tool definitions for the API, in stable (sorted) order for cache hits."""
+    off = set(disabled or [])
+    return [REGISTRY[n]["spec"] for n in sorted(REGISTRY) if n not in off]
+
+
+async def execute(name: str, inputs: dict) -> str:
+    entry = REGISTRY.get(name)
+    if not entry:
+        return f"Unknown tool: {name}"
+    if name in set(config.get().get("disabled_tools", [])):
+        return f"Tool '{name}' is disabled in config."
+    try:
+        # Drop any keys the function does not accept (model may add extras)
+        sig = inspect.signature(entry["fn"])
+        accepts_any = any(p.kind == p.VAR_KEYWORD for p in sig.parameters.values())
+        kwargs = inputs if accepts_any else {k: v for k, v in (inputs or {}).items() if k in sig.parameters}
+        if entry["async"]:
+            out = await entry["fn"](**kwargs)
+        else:
+            out = await asyncio.to_thread(entry["fn"], **kwargs)
+        return out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str)
+    except Exception as e:
+        return f"Tool error ({name}): {e}"
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Self-editing: prompt, config, modes
+# ═════════════════════════════════════════════════════════════════════════════
+
+@tool("get_system_prompt",
+      "Read your own current base system prompt, exactly as stored on disk. Use before drafting any self-revision.")
+def get_system_prompt():
+    return SYSTEM_PROMPT_PATH.read_text()
+
+
+@tool("update_system_prompt",
+      "Overwrite your own base system prompt with new_text. Takes effect on your very next reply — "
+      "no restart needed. Always gate behind a CONFIRM: line first per the consequential-actions rule. "
+      "new_text replaces the entire file, so include everything you want kept. "
+      "Placeholders {{assistant_name}}, {{callsign}}, {{honorific}}, {{user_name}} are filled from config.",
+      {"new_text": {"type": "string", "description": "The complete new system prompt text"}},
+      ["new_text"])
+def update_system_prompt(new_text: str):
+    SYSTEM_PROMPT_PATH.write_text(new_text)
+    return "System prompt updated — takes effect on next reply."
+
+
+@tool("get_config",
+      "Read the current runtime configuration (model, effort, persona names, voice, enabled tools, history depth, etc.).")
+def get_config():
+    return json.dumps(config.get(), indent=2)
+
+
+@tool("update_config",
+      "Change runtime configuration. Pass only the keys to change as a JSON object string; "
+      "a null value resets that key to its default. Applies on the next reply. Gate behind CONFIRM:. "
+      "Known keys: model, effort (low|medium|high|xhigh|max), max_tokens, history_messages, "
+      "assistant_name, callsign, honorific, user_name, server_web_tools, web_search_max_uses, "
+      "disabled_tools (list), tts_engine (kokoro|edge), tts_voice, tts_speed, tts_edge_voice, whisper_model, memory_note, default_mode.",
+      {"patch": {"type": "string", "description": "JSON object of keys to change, e.g. {\"effort\": \"high\"}"}},
+      ["patch"])
+def update_config(patch: str):
+    data = json.loads(patch)
+    if not isinstance(data, dict):
+        return "patch must be a JSON object."
+    new = config.update(data)
+    return "Config updated: " + json.dumps({k: new.get(k) for k in data})
+
+
+@tool("list_modes",
+      "List the response modes available (files in prompts/modes) with their effort overrides. A client selects one via the request's intent field.")
+def list_modes():
+    rows = [f"{m} ({', '.join(f'{k}={v}' for k, v in mode_meta(m).items()) or 'defaults'})" for m in mode_names()]
+    return "\n".join(rows) or "No modes defined."
+
+
+def mode_names() -> list[str]:
+    if not MODES_DIR.exists():
+        return []
+    return sorted(p.stem for p in MODES_DIR.glob("*.md"))
+
+
+def _parse_front_matter(raw: str) -> tuple[dict, str]:
+    """Optional leading block:  ---\nkey: value\n---   (ints/floats/bools coerced)."""
+    if not raw.startswith("---"):
+        return {}, raw
+    parts = raw.split("---", 2)
+    if len(parts) < 3:
+        return {}, raw
+    meta = {}
+    for line in parts[1].splitlines():
+        if ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        v = v.strip()
+        if v.lower() in ("true", "false"):
+            v = v.lower() == "true"
+        else:
+            try:
+                v = int(v) if v.lstrip("-").isdigit() else float(v)
+            except ValueError:
+                pass
+        meta[k.strip()] = v
+    return meta, parts[2]
+
+
+def mode_meta(name: str) -> dict:
+    """Per-mode overrides from the file's front matter: effort, model, max_rounds, max_tokens, thinking_display."""
+    if not name or name == "normal":
+        return {}
+    p = MODES_DIR / f"{name}.md"
+    return _parse_front_matter(p.read_text())[0] if p.exists() else {}
+
+
+def mode_text(name: str) -> str:
+    if not name or name == "normal":
+        return ""
+    p = MODES_DIR / f"{name}.md"
+    return _parse_front_matter(p.read_text())[1].strip() if p.exists() else ""
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Long-term memory
+# ═════════════════════════════════════════════════════════════════════════════
+
+@tool("remember",
+      "Store one durable fact about the user, a preference, a project, or a decision in long-term memory. "
+      "It is injected into your context on every future reply. One concise line per fact.",
+      {"fact": {"type": "string", "description": "The fact to remember, one line."}},
+      ["fact"])
+def remember(fact: str):
+    note = config.get().get("memory_note", "AI/memory.md")
+    line = f"- {datetime.now().strftime('%Y-%m-%d')} — {fact.strip()}"
+    return _obsidian_append(note, line)
+
+
+@tool("forget",
+      "Remove lines from long-term memory that contain the given text (case-insensitive). Gate behind CONFIRM:.",
+      {"text": {"type": "string"}}, ["text"])
+def forget(text: str):
+    p = _obsidian_path(config.get().get("memory_note", "AI/memory.md"))
+    if not p.exists():
+        return "Memory note is empty."
+    lines = p.read_text().splitlines()
+    keep  = [l for l in lines if text.lower() not in l.lower()]
+    p.write_text("\n".join(keep) + ("\n" if keep else ""))
+    return f"Removed {len(lines) - len(keep)} line(s)."
+
+
+def memory_text() -> str:
+    p = _obsidian_path(config.get().get("memory_note", "AI/memory.md"))
+    if not p.exists():
+        return ""
+    return p.read_text(errors="replace")[:6000]
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Web
+# ═════════════════════════════════════════════════════════════════════════════
+
+def web_search_snippets(query: str, n: int = 6) -> list[dict]:
+    """Best-effort search: ddgs (full results) → DuckDuckGo instant answers."""
+    try:
+        from ddgs import DDGS
+        with DDGS() as d:
+            hits = list(d.text(query, max_results=n))
+        if hits:
+            return [{"title": h.get("title", ""), "url": h.get("href", ""), "snippet": h.get("body", "")} for h in hits]
+    except Exception:
+        pass
+    try:
+        r = requests.get("https://api.duckduckgo.com/",
+                         params={"q": query, "format": "json", "no_html": 1, "skip_disambig": 1},
+                         timeout=10, headers={"User-Agent": "Mozilla/5.0"})
+        d = r.json()
+        out = []
+        if d.get("AbstractText"):
+            out.append({"title": d.get("Heading", ""), "url": d.get("AbstractURL", ""), "snippet": d["AbstractText"]})
+        for item in d.get("RelatedTopics", [])[:n]:
+            if isinstance(item, dict) and item.get("Text"):
+                out.append({"title": "", "url": item.get("FirstURL", ""), "snippet": item["Text"]})
+        return out
+    except Exception:
+        return []
+
+
+@tool("web_search",
+      "Search the web (local fallback; used when Anthropic server-side search is off). Returns titles, URLs, snippets.",
+      {"query": {"type": "string"}}, ["query"])
+def web_search(query: str):
+    hits = web_search_snippets(query)
+    if not hits:
+        return f"No results for: {query}"
+    return "\n\n".join(f"{h['title']}\n{h['url']}\n{h['snippet']}".strip() for h in hits)
+
+
+@tool("fetch_url",
+      "Fetch and read the text content of any URL.",
+      {"url": {"type": "string"}, "max_chars": {"type": "integer", "default": 6000}}, ["url"])
+def fetch_url(url: str, max_chars: int = 6000):
+    r = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", r.text, flags=re.S | re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:max_chars]
+
+
+@tool("search_image",
+      "Find a relevant image URL for a topic to display in the HUD media panel.",
+      {"topic": {"type": "string"}}, ["topic"])
+def search_image(topic: str):
+    try:
+        r = requests.get("https://en.wikipedia.org/w/api.php",
+                         params={"action": "query", "titles": topic, "prop": "pageimages",
+                                 "format": "json", "pithumbsize": 500}, timeout=10)
+        for page in r.json().get("query", {}).get("pages", {}).values():
+            url = page.get("thumbnail", {}).get("source", "")
+            if url:
+                return url
+    except Exception:
+        pass
+    return ""
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# macOS / system
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _applescript(script: str) -> str:
+    res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=30)
+    return res.stdout.strip() or res.stderr.strip() or "Done."
+
+
+@tool("run_applescript",
+      "Execute an AppleScript on macOS to control apps, read Calendar, etc.",
+      {"script": {"type": "string"}}, ["script"])
+def run_applescript(script: str):
+    return _applescript(script)
+
+
+_BLOCKED = ["rm -rf", "mkfs", "dd if=", ">>/etc", "sudo rm", "diskutil erase", "> /dev/"]
+
+@tool("run_shell",
+      "Run a non-destructive shell command to read system info or files.",
+      {"command": {"type": "string"}}, ["command"])
+def run_shell(command: str):
+    if any(b in command.lower() for b in _BLOCKED):
+        return f"Blocked: destructive command. Confirm explicitly before I proceed, {config.get()['honorific']}."
+    res = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=30)
+    return (res.stdout + res.stderr).strip()[:4000]
+
+
+@tool("read_file",
+      "Read a file from the local filesystem by path.",
+      {"path": {"type": "string"}}, ["path"])
+def read_file(path: str):
+    p = Path(os.path.expanduser(path))
+    if not p.exists():
+        return f"Not found: {path}"
+    if p.stat().st_size > 500_000:
+        return "File exceeds 500KB limit."
+    return p.read_text(errors="replace")[:6000]
+
+
+@tool("list_calendar_events",
+      "List upcoming macOS Calendar events.",
+      {"days": {"type": "integer", "default": 7}})
+def list_calendar_events(days: int = 7):
+    script = f"""
+set output to ""
+set today to current date
+set future to today + ({days} * days)
+tell application "Calendar"
+    repeat with cal in calendars
+        set evts to every event of cal whose start date >= today and start date <= future
+        repeat with evt in evts
+            set output to output & (summary of evt) & " — " & (start date of evt as string) & linefeed
+        end repeat
+    end repeat
+end tell
+return output
+"""
+    result = _applescript(script)
+    return result if result and result != "Done." else "No upcoming events found."
+
+
+@tool("spotify",
+      "Control Spotify on macOS. Use this for ALL music requests — never use run_applescript for Spotify. "
+      "action='play' opens Spotify and searches for a song (provide query). action='pause' toggles play/pause. "
+      "action='next' skips. action='previous' goes back. action='volume' sets volume 0-100 (provide level in query).",
+      {"action": {"type": "string", "enum": ["play", "pause", "next", "previous", "volume"]},
+       "query":  {"type": "string", "description": "Song + artist for 'play'; volume level 0-100 for 'volume'."}},
+      ["action"])
+def spotify(action: str = "play", query: str = ""):
+    import time, urllib.parse
+    h = config.get()["honorific"]
+    _applescript('tell application "Spotify" to activate')
+    if action == "play":
+        time.sleep(2)
+        subprocess.run(["open", f"spotify:search:{urllib.parse.quote(query)}"], capture_output=True, timeout=8)
+        time.sleep(2)
+        _applescript('tell application "Spotify" to play')
+        return f"Playing '{query}' on Spotify, {h}."
+    if action == "pause":
+        return _applescript('tell application "Spotify" to playpause')
+    if action == "next":
+        _applescript('tell application "Spotify" to next track'); return f"Next track, {h}."
+    if action == "previous":
+        _applescript('tell application "Spotify" to previous track'); return f"Previous track, {h}."
+    if action == "volume":
+        try: level = max(0, min(100, int(float(query))))
+        except ValueError: level = 50
+        _applescript(f'tell application "Spotify" to set sound volume to {level}')
+        return f"Volume set to {level}, {h}."
+    return "Unknown Spotify action."
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Obsidian
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _obsidian_path(rel: str) -> Path:
+    rel = rel.strip().lstrip("/")
+    if "/" not in rel:
+        return OBSIDIAN_VAULT / _default_folder() / rel
+    return OBSIDIAN_VAULT / rel
+
+
+def _obsidian_read(path: str) -> str:
+    p = _obsidian_path(path)
+    if not p.exists():
+        return f"Note not found: {path}"
+    text = p.read_text(errors="replace")
+    return text[:6000] + ("\n…[truncated]" if len(text) > 6000 else "")
+
+
+def _obsidian_write(path: str, content: str) -> str:
+    p = _obsidian_path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(content)
+    return f"Saved: {p.relative_to(OBSIDIAN_VAULT)}"
+
+
+def _obsidian_append(path: str, content: str) -> str:
+    p = _obsidian_path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    existed = p.exists()
+    with p.open("a") as f:
+        f.write(("\n" if existed and not p.read_text().endswith("\n") else "") + content + "\n")
+    return f"Appended to: {p.relative_to(OBSIDIAN_VAULT)}"
+
+
+@tool("obsidian_read",
+      "Read a note from the Obsidian vault. path is relative to vault root, e.g. 'AI/context.md'. "
+      "Omit path to read the context note.",
+      {"path": {"type": "string"}})
+def obsidian_read(path: str = ""):
+    return _obsidian_read(path or config.get().get("context_note", "AI/context.md"))
+
+
+@tool("obsidian_write",
+      "Create or overwrite a note in the Obsidian vault. path is relative to vault root; a bare filename goes to the default folder.",
+      {"path": {"type": "string"}, "content": {"type": "string", "description": "Full note content in Markdown"}},
+      ["path", "content"])
+def obsidian_write(path: str, content: str):
+    return _obsidian_write(path, content)
+
+
+@tool("obsidian_append",
+      "Append text to an existing Obsidian note, or create it if absent.",
+      {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"])
+def obsidian_append(path: str, content: str):
+    return _obsidian_append(path, content)
+
+
+@tool("obsidian_search",
+      "Search notes in the Obsidian vault by filename or content keyword. Returns matching paths and excerpts.",
+      {"query": {"type": "string"}}, ["query"])
+def obsidian_search(query: str):
+    q = query.lower()
+    results = []
+    for md in OBSIDIAN_VAULT.rglob("*.md"):
+        if ".obsidian" in md.parts:
+            continue
+        rel = str(md.relative_to(OBSIDIAN_VAULT))
+        if q in md.stem.lower():
+            results.append(f"[name] {rel}"); continue
+        try:
+            snippet = md.read_text(errors="replace")[:4000]
+            idx = snippet.lower().find(q)
+            if idx != -1:
+                start = max(0, idx - 60)
+                results.append(f"[content] {rel}: …{snippet[start:idx + 120].replace(chr(10), ' ').strip()}…")
+        except Exception:
+            pass
+        if len(results) >= 20:
+            break
+    return "\n".join(results) if results else f"No notes matching '{query}'."
+
+
+@tool("obsidian_list",
+      "List notes in a folder of the Obsidian vault. Defaults to the configured folder.",
+      {"folder": {"type": "string"}})
+def obsidian_list(folder: str = ""):
+    p = OBSIDIAN_VAULT / (folder or _default_folder()).strip("/")
+    if not p.exists():
+        return f"Folder not found: {folder}"
+    items = [c.name + ("/" if c.is_dir() else "") for c in sorted(p.iterdir()) if not c.name.startswith(".")]
+    return "\n".join(items) if items else f"{p.name}/ is empty."
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Extensions — auto-import backend/tools_ext/*.py
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _load_extensions() -> list[str]:
+    loaded = []
+    if not EXT_DIR.exists():
+        return loaded
+    for f in sorted(EXT_DIR.glob("*.py")):
+        if f.name.startswith("_"):
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location(f"tools_ext.{f.stem}", f)
+            mod  = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            loaded.append(f.stem)
+        except Exception as e:
+            print(f"[tools_ext] failed to load {f.name}: {e}")
+    return loaded
+
+EXTENSIONS = _load_extensions()
+
+# Back-compat alias (old code imported TOOLS)
+TOOLS = tool_specs()

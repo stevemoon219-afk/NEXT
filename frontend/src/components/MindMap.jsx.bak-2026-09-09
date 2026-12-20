@@ -1,0 +1,868 @@
+/**
+ * MindMap — Premium 3D holographic spatial graph
+ * Three.js · custom ShaderMaterial · UnrealBloomPass · BokehPass · CSS2DRenderer
+ *
+ * Key rendering decisions
+ * ────────────────────────
+ * • HDR WebGLRenderTarget (HalfFloatType) so emissive values can exceed 1.0.
+ *   This lets bloom threshold (0.35) discriminate cleanly between emissive
+ *   rims (HDR 4-5×) and dim geometry (< 0.35) — no more muddy wash.
+ *
+ * • Node shader: dark hollow core + crisp Fresnel rim.
+ *   Only the silhouette glows; the interior is near-black so the sphere
+ *   reads as a 3D glass/energy shell, not a flat disc.
+ *
+ * • Edges: 3 staggered Gaussian pulses travel along each line via aProgress
+ *   attribute. Base opacity 0.28 (invisible to bloom); pulse peaks reach 4×
+ *   (visible to bloom) for clean data-stream effect.
+ *
+ * • CSS2D labels rendered AFTER composer.render() → unaffected by bloom,
+ *   always razor-sharp JetBrains Mono.
+ */
+import { useEffect, useRef, useState, useCallback } from "react";
+import * as THREE from "three";
+import { OrbitControls }    from "three/addons/controls/OrbitControls.js";
+import { CSS2DRenderer, CSS2DObject } from "three/addons/renderers/CSS2DRenderer.js";
+import { EffectComposer }   from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass }       from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass }  from "three/addons/postprocessing/UnrealBloomPass.js";
+import { BokehPass }        from "three/addons/postprocessing/BokehPass.js";
+import { ShaderPass }       from "three/addons/postprocessing/ShaderPass.js";
+import { OutputPass }       from "three/addons/postprocessing/OutputPass.js";
+import {
+  forceSimulation, forceLink,
+  forceManyBody, forceCenter, forceCollide,
+} from "d3-force-3d";
+
+// ── Palette ───────────────────────────────────────────────────────────────────
+const PAL = {
+  core:  new THREE.Color(0x00d4ff),
+  data:  new THREE.Color(0x00ff88),
+  agent: new THREE.Color(0xb060ff),
+  time:  new THREE.Color(0xffc040),
+  teach: new THREE.Color(0x4488ff),
+  user:  new THREE.Color(0xff6030),
+};
+const PAL_HEX = {
+  core:"#00d4ff", data:"#00ff88", agent:"#b060ff",
+  time:"#ffc040", teach:"#4488ff", user:"#ff6030",
+};
+function nodeColor(group) { return PAL[group] || PAL.core; }
+
+// ── Graph data ────────────────────────────────────────────────────────────────
+const NODES = [
+  { id:"NEXT",     label:"NEXT",      group:"core",  val:22, hub:true  },
+  { id:"Memory",   label:"Memory",    group:"data",  val:14 },
+  { id:"Tools",    label:"Tools",     group:"data",  val:14 },
+  { id:"Research", label:"Research",  group:"agent", val:14 },
+  { id:"Schedule", label:"Schedule",  group:"time",  val:14 },
+  { id:"Learning", label:"Learning",  group:"teach", val:14 },
+  { id:"Vision",   label:"Vision",    group:"agent", val:10 },
+  { id:"Voice",    label:"Voice",     group:"data",  val:10 },
+  { id:"Board",    label:"Whiteboard",group:"teach", val:10 },
+  { id:"News",     label:"News",      group:"time",  val:10 },
+];
+const LINKS = [
+  ["NEXT","Memory"], ["NEXT","Tools"],    ["NEXT","Research"],
+  ["NEXT","Schedule"],["NEXT","Learning"],["NEXT","Vision"],
+  ["NEXT","Voice"],  ["Learning","Board"], ["Tools","News"],
+  ["Research","Memory"], ["Schedule","Learning"],
+].map(([s,t]) => ({ source:s, target:t }));
+
+const LAYOUTS = {
+  centralized:   { charge:-90,  center:0.9,  dist:60,  cam:new THREE.Vector3(0,0,230)   },
+  decentralized: { charge:-260, center:0.03, dist:120, cam:new THREE.Vector3(80,40,370)  },
+  distributed:   { charge:-620, center:0.004,dist:180, cam:new THREE.Vector3(0,60,590)   },
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SHADERS
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Node — holographic glass-shell sphere
+// Core: nearly black (hollow interior illusion)
+// Rim: HDR-bright Fresnel (4.6× → well above bloom threshold 0.35)
+const NODE_VERT = `
+varying vec3 vNormal;
+varying vec3 vViewDir;
+varying vec2 vUv;
+void main(){
+  vUv        = uv;
+  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+  vNormal    = normalize(normalMatrix * normal);
+  vViewDir   = normalize(-mvPos.xyz);
+  gl_Position = projectionMatrix * mvPos;
+}`;
+
+const NODE_FRAG = `
+uniform vec3  uColor;
+uniform float uTime;
+varying vec3  vNormal;
+varying vec3  vViewDir;
+varying vec2  vUv;
+
+void main(){
+  vec3  n    = normalize(vNormal);
+  vec3  v    = normalize(vViewDir);
+  float NdotV = max(0.0, dot(n, v));
+
+  // ── Fresnel: silhouette glow ──────────────────────────────────────────────
+  // pow(3.0) keeps the glow tight to the silhouette — no blob fill
+  float rim  = pow(1.0 - NdotV, 3.0);
+
+  // ── Holographic scanlines — two frequencies for depth ────────────────────
+  float scan = sin(vUv.y * 92.0 + uTime * 1.5 ) * 0.042
+             + sin(vUv.y * 22.0 + uTime * 0.24) * 0.016;
+
+  // ── Key-light diffuse → hints at 3D form ─────────────────────────────────
+  vec3  L    = normalize(vec3(0.8, 1.4, 1.0));
+  float diff = max(0.0, dot(n, L)) * 0.13;
+
+  // ── Specular micro-highlight ──────────────────────────────────────────────
+  vec3  H    = normalize(L + v);
+  float spec = pow(max(0.0, dot(n, H)), 30.0) * 0.20;
+
+  // ── Final emission ────────────────────────────────────────────────────────
+  // Core  (NdotV≈1, rim≈0) → uColor*0.04 ≈ very dark → BELOW bloom threshold
+  // Rim   (NdotV≈0, rim≈1) → uColor*4.6  ≈ HDR bright → ABOVE bloom threshold
+  // Bloom will add a clean tight halo precisely around the silhouette
+  vec3 col = uColor * (0.04 + scan + diff)  // dim textured interior
+           + uColor * rim  * 4.6            // HDR rim (bloom source)
+           + vec3(1.0)     * spec;          // white specular dot
+
+  // Alpha: hollow-glass — near-transparent at center, opaque at rim
+  float alpha = 0.16 + rim * 0.84;
+
+  gl_FragColor = vec4(col, alpha);
+}`;
+
+// Edge — vertex-color gradient + 3 staggered travelling data pulses
+const EDGE_VERT = `
+attribute float aProgress;
+varying   float vProgress;
+varying   vec3  vColor;
+void main(){
+  vProgress   = aProgress;
+  vColor      = color;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+const EDGE_FRAG = `
+uniform float uTime;
+varying float vProgress;
+varying vec3  vColor;
+void main(){
+  // 3 Gaussian pulses, evenly staggered, looping
+  float pulse = 0.0;
+  for(int i = 0; i < 3; i++){
+    float t = fract(uTime * 0.36 + float(i) * 0.333);
+    float d = abs(vProgress - t);
+    // tight Gaussian (180) → crisp bright dot, not a blur
+    pulse += exp(-d * d * 180.0) * 2.4;
+  }
+  // Base: dim but visible.  Pulse peak: HDR-bright (triggers bloom)
+  float baseA  = 0.28;
+  float totalA = clamp(baseA + pulse * 0.52, 0.0, 1.0);
+  vec3  col    = vColor * (1.0 + pulse * 3.6); // HDR at peak
+  gl_FragColor = vec4(col, totalA);
+}`;
+
+// Post — chromatic aberration + edge vignette
+const ABERR_VERT = `
+varying vec2 vUv;
+void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const ABERR_FRAG = `
+uniform sampler2D tDiffuse;
+uniform float     uOffset;
+varying vec2      vUv;
+void main(){
+  vec2  uv    = vUv;
+  vec2  delta = (uv - 0.5) * uOffset;
+  float r     = texture2D(tDiffuse, uv + delta).r;
+  float g     = texture2D(tDiffuse, uv        ).g;
+  float b     = texture2D(tDiffuse, uv - delta).b;
+  float vig   = 1.0 - dot(uv - 0.5, uv - 0.5) * 1.65;
+  gl_FragColor = vec4(vec3(r, g, b) * clamp(vig, 0.0, 1.0), 1.0);
+}`;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MESH BUILDERS
+// ─────────────────────────────────────────────────────────────────────────────
+
+function buildNodeMesh(node) {
+  const col = nodeColor(node.group);
+  const r   = Math.sqrt(node.val || 10) * 2.6;
+  const grp = new THREE.Group();
+  grp.userData.nodeId = node.id;
+
+  // ── Core sphere ────────────────────────────────────────────────────────────
+  // 48×48 segments → smoother silhouette, crisper Fresnel edge
+  const sphere = new THREE.Mesh(
+    new THREE.SphereGeometry(r, 48, 48),
+    new THREE.ShaderMaterial({
+      uniforms:       { uColor:{ value: col.clone() }, uTime:{ value: 0 } },
+      vertexShader:   NODE_VERT,
+      fragmentShader: NODE_FRAG,
+      transparent:    true,
+      depthWrite:     false,
+    }),
+  );
+  sphere.userData.isNode = true;
+  grp.add(sphere);
+
+  // ── Orbital torus rings — tube 0.38 (thin/crisp), opacity 0.40 ────────────
+  // Hub: 3 rings on independent axes.  Others: 1 ring.
+  const ringCfgs = node.hub
+    ? [
+        { rx: Math.PI/2, ry: 0,         rz: 0,          sr: 1.02, speed:  0.006  },
+        { rx: Math.PI/4, ry: Math.PI/4, rz: 0,          sr: 1.20, speed: -0.0045 },
+        { rx: 0,         ry: Math.PI/2, rz: Math.PI/6,  sr: 1.38, speed:  0.0032 },
+      ]
+    : [
+        { rx: Math.PI/3, ry: 0, rz: 0, sr: 1.12, speed: node.val > 12 ? 0.0055 : 0.0085 },
+      ];
+
+  ringCfgs.forEach(cfg => {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(r * cfg.sr, 0.38, 4, 72),
+      new THREE.MeshBasicMaterial({
+        color:       col,
+        wireframe:   true,
+        transparent: true,
+        opacity:     0.40,
+        depthWrite:  false,
+        blending:    THREE.AdditiveBlending,
+      }),
+    );
+    ring.rotation.set(cfg.rx, cfg.ry, cfg.rz);
+    ring.userData.ringSpeed = cfg.speed;
+    grp.add(ring);
+  });
+
+  // ── 4-point micro crosshair tick marks ────────────────────────────────────
+  const gap = r + 5, len = 5;
+  const ticks = new Float32Array([
+     gap,     0, 0,  gap+len,   0, 0,
+    -gap,     0, 0, -(gap+len), 0, 0,
+     0,     gap, 0,  0, gap+len,  0,
+     0,    -gap, 0,  0, -(gap+len), 0,
+  ]);
+  const tickGeo = new THREE.BufferGeometry();
+  tickGeo.setAttribute("position", new THREE.BufferAttribute(ticks, 3));
+  grp.add(new THREE.LineSegments(tickGeo, new THREE.LineBasicMaterial({
+    color: col, transparent: true, opacity: 0.40,
+    depthWrite: false, blending: THREE.AdditiveBlending,
+  })));
+
+  // ── Corner bracket — hub nodes only ──────────────────────────────────────
+  if (node.hub) {
+    const bs = r + 14, bt = 5;
+    const bracket = new Float32Array([
+      // top-left
+      -bs+bt, bs, 0,  -bs, bs, 0,   -bs, bs, 0,   -bs, bs-bt, 0,
+      // top-right
+       bs-bt, bs, 0,   bs, bs, 0,    bs, bs, 0,    bs, bs-bt, 0,
+      // bot-left
+      -bs+bt,-bs, 0,  -bs,-bs, 0,   -bs,-bs, 0,   -bs,-(bs-bt), 0,
+      // bot-right
+       bs-bt,-bs, 0,   bs,-bs, 0,    bs,-bs, 0,    bs,-(bs-bt), 0,
+    ]);
+    const bGeo = new THREE.BufferGeometry();
+    bGeo.setAttribute("position", new THREE.BufferAttribute(bracket, 3));
+    grp.add(new THREE.LineSegments(bGeo, new THREE.LineBasicMaterial({
+      color: col, transparent: true, opacity: 0.26,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    })));
+  }
+
+  // ── CSS2D label — razor-sharp JetBrains Mono, bilboarded automatically ───
+  const div = document.createElement("div");
+  div.textContent = node.label;
+  div.style.cssText = `
+    font-family: 'JetBrains Mono','Fira Code','Share Tech Mono',monospace;
+    font-size: 10px;
+    letter-spacing: 0.13em;
+    font-weight: 400;
+    color: ${PAL_HEX[node.group] || "#00d4ff"};
+    opacity: ${node.hub ? 0.92 : 0.55};
+    text-shadow: 0 0 6px ${PAL_HEX[node.group] || "#00d4ff"}66;
+    pointer-events: none;
+    white-space: nowrap;
+    user-select: none;
+    padding-top: ${r + 10}px;
+    transition: opacity 0.3s;
+  `;
+  div.dataset.nodeId = node.id;
+  grp.add(new CSS2DObject(div));
+
+  return grp;
+}
+
+function buildEdgeMesh(srcId, tgtId, nodes) {
+  const sn = nodes.find(n => n.id === srcId) || {};
+  const tn = nodes.find(n => n.id === tgtId) || {};
+  const cA = nodeColor(sn.group), cB = nodeColor(tn.group);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position",  new THREE.BufferAttribute(new Float32Array(6), 3));
+  geo.setAttribute("color",     new THREE.BufferAttribute(new Float32Array([cA.r,cA.g,cA.b, cB.r,cB.g,cB.b]), 3));
+  geo.setAttribute("aProgress", new THREE.BufferAttribute(new Float32Array([0, 1]), 1));
+
+  return new THREE.Line(geo, new THREE.ShaderMaterial({
+    uniforms:       { uTime: { value: 0 } },
+    vertexShader:   EDGE_VERT,
+    fragmentShader: EDGE_FRAG,
+    vertexColors:   true,
+    transparent:    true,
+    depthWrite:     false,
+    blending:       THREE.AdditiveBlending,
+  }));
+}
+
+// Deep-space star field — 3 brightness layers for parallax depth
+function buildStarField() {
+  const grp = new THREE.Group();
+  [
+    { count: 2000, size: 0.55, spread: 1400, a: 0.10 },
+    { count:  600, size: 0.90, spread:  900, a: 0.18 },
+    { count:  120, size: 1.50, spread:  500, a: 0.38 },
+  ].forEach(l => {
+    const pos = new Float32Array(l.count * 3);
+    for (let i = 0; i < l.count * 3; i++) pos[i] = (Math.random() - 0.5) * l.spread;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    grp.add(new THREE.Points(geo, new THREE.PointsMaterial({
+      size: l.size, color: 0xaaccff,
+      transparent: true, opacity: l.a,
+      sizeAttenuation: true,
+      blending:  THREE.AdditiveBlending,
+      depthWrite: false,
+    })));
+  });
+  return grp;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// COMPONENT
+// ─────────────────────────────────────────────────────────────────────────────
+export default function MindMap({ researchNodes = [], onClose }) {
+  const mountRef = useRef(null);
+  const stateRef = useRef({});
+  const videoRef = useRef(null);
+  const handRef  = useRef(null);
+
+  const [topology,  setTopology]  = useState("decentralized");
+  const [nodeCount, setNodeCount] = useState(NODES.length);
+  const [grabbed,   setGrabbed]   = useState(null);
+  const [handOn,    setHandOn]    = useState(false);
+  const [gesture,   setGesture]   = useState("none");
+  const [bloomStr,  setBloomStr]  = useState(1.65);
+  const topoRef = useRef("decentralized");
+  useEffect(() => { topoRef.current = topology; }, [topology]);
+
+  // ── Scene bootstrap ──────────────────────────────────────────────────────
+  useEffect(() => {
+    const el = mountRef.current;
+    if (!el) return;
+    const W = el.clientWidth, H = el.clientHeight;
+
+    // ── Renderer ────────────────────────────────────────────────────────────
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: "high-performance",
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(W, H);
+    renderer.toneMapping         = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.outputColorSpace    = THREE.SRGBColorSpace;
+    el.appendChild(renderer.domElement);
+
+    // ── CSS2D overlay (labels rendered after bloom — stays sharp) ───────────
+    const css2d = new CSS2DRenderer();
+    css2d.setSize(W, H);
+    css2d.domElement.style.cssText =
+      "position:absolute;top:0;left:0;pointer-events:none;overflow:hidden;";
+    el.appendChild(css2d.domElement);
+
+    // ── Scene ────────────────────────────────────────────────────────────────
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x03030c);
+    scene.fog = new THREE.FogExp2(0x03030c, 0.00085);
+
+    // ── Camera ───────────────────────────────────────────────────────────────
+    const camera = new THREE.PerspectiveCamera(55, W / H, 0.5, 3000);
+    camera.position.copy(LAYOUTS.decentralized.cam);
+    const camTarget = new THREE.Vector3();
+    const camLerpTo = new THREE.Vector3().copy(LAYOUTS.decentralized.cam);
+
+    // ── Lights ───────────────────────────────────────────────────────────────
+    scene.add(new THREE.AmbientLight(0x101020, 0.7));
+    const pl1 = new THREE.PointLight(0x00d4ff, 1.1, 800); pl1.position.set(0, 200, 150);   scene.add(pl1);
+    const pl2 = new THREE.PointLight(0xb060ff, 0.6, 600); pl2.position.set(-200, -100, 0); scene.add(pl2);
+
+    // ── Controls ─────────────────────────────────────────────────────────────
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping  = true;
+    controls.dampingFactor  = 0.04;
+    controls.minDistance    = 40;
+    controls.maxDistance    = 1200;
+
+    // Stars
+    scene.add(buildStarField());
+
+    // ── Post-processing ──────────────────────────────────────────────────────
+    //
+    // HDR render target — HalfFloatType lets emissive values exceed 1.0.
+    // This is what makes selective bloom possible:
+    //   • Node rims render at 4.6× color → well above threshold 0.35
+    //   • Stars/edges/cores render below 0.35 → no muddy wash
+    //
+    const hdrTarget = new THREE.WebGLRenderTarget(W, H, {
+      type:       THREE.HalfFloatType,
+      minFilter:  THREE.LinearFilter,
+      magFilter:  THREE.LinearFilter,
+      format:     THREE.RGBAFormat,
+    });
+
+    const composer = new EffectComposer(renderer, hdrTarget);
+    composer.addPass(new RenderPass(scene, camera));
+
+    // Bloom — tight parameters:
+    //   threshold 0.35 → only HDR-bright emissive parts bloom
+    //   strength  1.65 → punchy but not overwhelming
+    //   radius    0.38 → crisp tight halo, minimal spread
+    const bloom = new UnrealBloomPass(
+      new THREE.Vector2(W, H),
+      1.65,   // strength
+      0.38,   // radius
+      0.35,   // threshold
+    );
+    composer.addPass(bloom);
+
+    // Depth of field — subtle cinematic depth
+    // focus at the approximate cluster distance (~230 world units)
+    const bokeh = new BokehPass(scene, camera, {
+      focus:    230.0,
+      aperture: 0.00014,
+      maxblur:  0.005,
+    });
+    composer.addPass(bokeh);
+
+    // Chromatic aberration + edge vignette
+    const aberr = new ShaderPass({
+      uniforms:       { tDiffuse: { value: null }, uOffset: { value: 0.0016 } },
+      vertexShader:   ABERR_VERT,
+      fragmentShader: ABERR_FRAG,
+    });
+    composer.addPass(aberr);
+    composer.addPass(new OutputPass());
+
+    // ── Build graph ──────────────────────────────────────────────────────────
+    const nodes      = NODES.map(n => ({ ...n }));
+    const links      = LINKS.map(l => ({ ...l }));
+    const nodeMap    = new Map();
+    const meshes     = [];
+    const edgeMeshes = [];
+    const shaderMats = [];  // all materials with uTime uniform
+
+    nodes.forEach(n => {
+      const m = buildNodeMesh(n);
+      scene.add(m);
+      nodeMap.set(n.id, { node: n, mesh: m });
+      meshes.push(m);
+      m.traverse(c => { if (c.material?.uniforms?.uTime) shaderMats.push(c.material); });
+    });
+
+    links.forEach(l => {
+      const e = buildEdgeMesh(l.source, l.target, nodes);
+      scene.add(e);
+      edgeMeshes.push({ line: e, link: l });
+      shaderMats.push(e.material);
+    });
+
+    function syncEdges() {
+      edgeMeshes.forEach(({ line, link }) => {
+        const sn = typeof link.source === "object" ? link.source : nodes.find(n => n.id === link.source);
+        const tn = typeof link.target === "object" ? link.target : nodes.find(n => n.id === link.target);
+        if (!sn || !tn) return;
+        const pos = line.geometry.attributes.position.array;
+        pos[0] = sn.x||0; pos[1] = sn.y||0; pos[2] = sn.z||0;
+        pos[3] = tn.x||0; pos[4] = tn.y||0; pos[5] = tn.z||0;
+        line.geometry.attributes.position.needsUpdate = true;
+      });
+    }
+
+    // Force simulation
+    const sim = forceSimulation(nodes)
+      .numDimensions(3)
+      .force("link",    forceLink(links).id(d => d.id).distance(120))
+      .force("charge",  forceManyBody().strength(-260))
+      .force("center",  forceCenter(0, 0, 0).strength(0.03))
+      .force("collide", forceCollide(28))
+      .alpha(1).alphaDecay(0.012)
+      .on("tick", () => {
+        nodes.forEach(n => {
+          const e = nodeMap.get(n.id);
+          if (e) e.mesh.position.set(n.x||0, n.y||0, n.z||0);
+        });
+        syncEdges();
+      });
+
+    // ── Render loop ──────────────────────────────────────────────────────────
+    let raf;
+    const clock = new THREE.Clock();
+
+    function animate() {
+      raf = requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+
+      // Update time uniforms
+      shaderMats.forEach(m => { if (m.uniforms?.uTime) m.uniforms.uTime.value = t; });
+
+      // Rotate rings
+      meshes.forEach(grp => {
+        grp.children.forEach(c => {
+          if (c.userData.ringSpeed) {
+            c.rotation.x += c.userData.ringSpeed;
+            c.rotation.y += c.userData.ringSpeed * 0.7;
+          }
+        });
+      });
+
+      // Camera lerp
+      camera.position.lerp(camLerpTo, 0.030);
+      camera.lookAt(camTarget);
+      controls.update();
+
+      // Post-processing renders to screen
+      composer.render();
+      // CSS2D AFTER composer → labels unaffected by bloom, always crisp
+      css2d.render(scene, camera);
+    }
+    animate();
+
+    // ── Resize ───────────────────────────────────────────────────────────────
+    function onResize() {
+      const W2 = el.clientWidth, H2 = el.clientHeight;
+      camera.aspect = W2 / H2;
+      camera.updateProjectionMatrix();
+      renderer.setSize(W2, H2);
+      css2d.setSize(W2, H2);
+      hdrTarget.setSize(W2, H2);
+      composer.setSize(W2, H2);
+      bloom.setSize(W2, H2);
+    }
+    window.addEventListener("resize", onResize);
+
+    // ── Mouse drag ───────────────────────────────────────────────────────────
+    const raycaster = new THREE.Raycaster();
+    const mouse     = new THREE.Vector2();
+    let   dragEntry = null;
+    const dragPlane = new THREE.Plane();
+    const dragPt    = new THREE.Vector3();
+
+    function getNodeSpheres() {
+      const out = [];
+      meshes.forEach(g => g.traverse(c => { if (c.userData.isNode) out.push(c); }));
+      return out;
+    }
+
+    el.addEventListener("mousemove", e => {
+      const r = el.getBoundingClientRect();
+      mouse.x =  ((e.clientX - r.left) / r.width)  * 2 - 1;
+      mouse.y = -((e.clientY - r.top)  / r.height) * 2 + 1;
+
+      if (dragEntry) {
+        raycaster.setFromCamera(mouse, camera);
+        raycaster.ray.intersectPlane(dragPlane, dragPt);
+        dragEntry.node.x = dragEntry.node.fx = dragPt.x;
+        dragEntry.node.y = dragEntry.node.fy = dragPt.y;
+        dragEntry.node.z = dragEntry.node.fz = dragPt.z;
+        sim.alpha(0.08).restart();
+      }
+
+      // Cursor affordance
+      raycaster.setFromCamera(mouse, camera);
+      const hits = raycaster.intersectObjects(getNodeSpheres());
+      el.style.cursor = hits.length ? "grab" : "default";
+    });
+
+    el.addEventListener("mousedown", e => {
+      const r = el.getBoundingClientRect();
+      mouse.x =  ((e.clientX - r.left) / r.width)  * 2 - 1;
+      mouse.y = -((e.clientY - r.top)  / r.height) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+      const hits = raycaster.intersectObjects(getNodeSpheres());
+      if (hits.length) {
+        controls.enabled = false;
+        const entry = [...nodeMap.values()].find(v => v.mesh === hits[0].object.parent);
+        if (entry) {
+          dragEntry = entry;
+          dragPlane.setFromNormalAndCoplanarPoint(
+            camera.getWorldDirection(new THREE.Vector3()),
+            hits[0].point,
+          );
+        }
+      }
+    });
+
+    el.addEventListener("mouseup", () => {
+      controls.enabled = true;
+      if (dragEntry) {
+        dragEntry.node.fx = dragEntry.node.fy = dragEntry.node.fz = null;
+        dragEntry = null;
+        sim.alpha(0.25).restart();
+      }
+    });
+
+    stateRef.current = {
+      renderer, css2d, scene, camera, controls,
+      sim, nodes, links, nodeMap, meshes, edgeMeshes,
+      camLerpTo, composer, bloom, raf,
+    };
+    setNodeCount(nodes.length);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", onResize);
+      composer.dispose();
+      renderer.dispose();
+      if (el.contains(renderer.domElement)) el.removeChild(renderer.domElement);
+      if (el.contains(css2d.domElement))    el.removeChild(css2d.domElement);
+    };
+  }, []);
+
+  // ── Topology switch ──────────────────────────────────────────────────────
+  const switchTopology = useCallback(t => {
+    setTopology(t);
+    const { sim, camLerpTo, links } = stateRef.current;
+    if (!sim) return;
+    const cfg = LAYOUTS[t];
+    sim.force("charge",  forceManyBody().strength(cfg.charge))
+       .force("center",  forceCenter(0, 0, 0).strength(cfg.center))
+       .force("link",    forceLink(links).id(d => d.id).distance(cfg.dist))
+       .alpha(0.85).restart();
+    camLerpTo?.copy(cfg.cam);
+  }, []);
+
+  // ── Merge live research nodes ────────────────────────────────────────────
+  useEffect(() => {
+    const { scene, sim, nodes, links, nodeMap, meshes } = stateRef.current;
+    if (!scene || !researchNodes.length) return;
+    let added = 0;
+    researchNodes
+      .filter(n => n.status === "done" && !nodeMap.has(n.id))
+      .forEach(rn => {
+        const node = { id: rn.id, label: rn.query.slice(0, 18), group: "agent", val: 7 };
+        nodes.push(node);
+        const m = buildNodeMesh(node);
+        scene.add(m);
+        nodeMap.set(node.id, { node, mesh: m });
+        meshes.push(m);
+        if (rn.parent && nodeMap.has(rn.parent)) {
+          links.push({ source: rn.id, target: rn.parent });
+        }
+        added++;
+      });
+    if (added > 0) {
+      sim.nodes(nodes)
+         .force("link", forceLink(links).id(d => d.id).distance(120))
+         .alpha(0.5).restart();
+      setNodeCount(nodes.length);
+    }
+  }, [researchNodes]);
+
+  // ── Bloom strength — live slider ─────────────────────────────────────────
+  useEffect(() => {
+    if (stateRef.current.bloom) stateRef.current.bloom.strength = bloomStr;
+  }, [bloomStr]);
+
+  // ── MediaPipe hands ──────────────────────────────────────────────────────
+  const toggleHand = useCallback(async () => {
+    if (handOn) {
+      setHandOn(false);
+      handRef.current?.close?.();
+      handRef.current = null;
+      return;
+    }
+    setHandOn(true);
+    try {
+      const { HandLandmarker, FilesetResolver } = await import("@mediapipe/tasks-vision");
+      const fs = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@latest/wasm");
+      const hl = await HandLandmarker.createFromOptions(fs, {
+        baseOptions: {
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+          delegate: "GPU",
+        },
+        runningMode: "VIDEO", numHands: 1,
+        minHandDetectionConfidence: 0.5, minTrackingConfidence: 0.5,
+      });
+      handRef.current = hl;
+      const { camera, sim, nodes, nodeMap } = stateRef.current;
+      const rc = new THREE.Raycaster();
+      let lastMs = 0;
+
+      const proc = () => {
+        if (!handRef.current || !videoRef.current) return;
+        const t = performance.now();
+        if (t - lastMs < 60) { requestAnimationFrame(proc); return; }
+        lastMs = t;
+        const res = hl.detectForVideo(videoRef.current, t);
+        const lm  = res?.landmarks?.[0];
+        if (lm) {
+          const tip = lm[8], thumb = lm[4];
+          rc.setFromCamera(new THREE.Vector2(-(tip.x*2-1), -(tip.y*2-1)), camera);
+          const spheres = [];
+          stateRef.current.meshes?.forEach(g => g.traverse(c => { if (c.userData.isNode) spheres.push(c); }));
+          const hits  = rc.intersectObjects(spheres);
+          const pinch = Math.hypot(tip.x - thumb.x, tip.y - thumb.y);
+          if (pinch < 0.065 && hits.length) {
+            const entry = [...nodeMap.values()].find(v => v.mesh === hits[0].object.parent);
+            if (entry) {
+              const p = hits[0].point;
+              entry.node.x = entry.node.fx = p.x;
+              entry.node.y = entry.node.fy = p.y;
+              entry.node.z = entry.node.fz = p.z;
+              sim.alpha(0.06).restart();
+              setGrabbed(entry.node.id);
+            }
+          } else {
+            nodes.forEach(n => { n.fx = n.fy = n.fz = null; });
+            setGrabbed(null);
+            if (hits.length) {
+              const p = hits[0].point;
+              nodes.forEach(n => {
+                const dx = (n.x||0)-p.x, dy = (n.y||0)-p.y, dz = (n.z||0)-p.z;
+                const d  = Math.hypot(dx, dy, dz);
+                if (d < 90 && d > 0.1) {
+                  const f = 28 / (d * d);
+                  n.vx = (n.vx||0) + dx*f;
+                  n.vy = (n.vy||0) + dy*f;
+                  n.vz = (n.vz||0) + dz*f;
+                }
+              });
+              sim.alpha(0.04).restart();
+            }
+          }
+          stateRef.current.camLerpTo?.setZ(
+            THREE.MathUtils.clamp(200 + lm[0].z * -700, 60, 1000));
+          setGesture(pinch < 0.065 ? "PINCH" : "OPEN");
+        } else {
+          setGesture("NONE");
+        }
+        requestAnimationFrame(proc);
+      };
+
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      videoRef.current.srcObject = stream;
+      await videoRef.current.play();
+      proc();
+    } catch (e) {
+      console.warn("MediaPipe:", e);
+      setHandOn(false);
+    }
+  }, [handOn]);
+
+  // ── Render ───────────────────────────────────────────────────────────────
+  return (
+    <div style={{ position:"fixed", inset:0, zIndex:70, background:"#03030c" }}>
+      <div ref={mountRef} style={{ position:"absolute", inset:0 }} />
+      <video ref={videoRef} style={{ display:"none" }} playsInline muted />
+
+      {/* ── Header bar ── */}
+      <div style={{
+        position:"absolute", top:0, left:0, right:0, height:44, zIndex:2,
+        display:"flex", alignItems:"center", justifyContent:"space-between",
+        padding:"0 16px",
+        backdropFilter:"blur(16px)",
+        background:"rgba(3,3,12,0.78)",
+        borderBottom:"1px solid rgba(255,255,255,0.04)",
+      }}>
+        {/* Left — title */}
+        <div style={{ display:"flex", alignItems:"center", gap:12 }}>
+          <span style={{
+            fontFamily:"'JetBrains Mono','Fira Code',monospace",
+            fontSize:9, letterSpacing:"0.28em",
+            color:"rgba(0,212,255,0.55)",
+          }}>◈ SPATIAL · {nodeCount} NODES</span>
+          {grabbed && (
+            <span style={{ fontSize:8, letterSpacing:"0.1em", fontFamily:"monospace",
+              color:"#b060ff" }}>PINNED · {grabbed}</span>
+          )}
+        </div>
+
+        {/* Center — topology */}
+        <div style={{ display:"flex", gap:6 }}>
+          {["centralized","decentralized","distributed"].map(t => (
+            <button key={t} onClick={() => switchTopology(t)} style={{
+              fontSize: 7, letterSpacing:"0.12em",
+              fontFamily:"'JetBrains Mono','Fira Code',monospace",
+              background: topology===t ? "rgba(0,212,255,0.10)" : "transparent",
+              border: `1px solid rgba(0,212,255,${topology===t ? 0.45 : 0.14})`,
+              color:  topology===t ? "rgba(0,212,255,0.90)" : "rgba(0,212,255,0.28)",
+              padding:"4px 10px", borderRadius:3, cursor:"pointer",
+              textTransform:"uppercase", transition:"all 0.18s",
+            }}>{t}</button>
+          ))}
+        </div>
+
+        {/* Right — controls */}
+        <div style={{ display:"flex", gap:10, alignItems:"center" }}>
+          <div style={{ display:"flex", alignItems:"center", gap:6 }}>
+            <span style={{ fontSize:6, letterSpacing:"0.12em", fontFamily:"monospace",
+              color:"rgba(255,255,255,0.18)" }}>BLOOM</span>
+            <input type="range" min={0.3} max={3.5} step={0.05} value={bloomStr}
+              onChange={e => setBloomStr(+e.target.value)}
+              style={{ width:60, accentColor:"#00d4ff", opacity:0.6 }} />
+            <span style={{ fontSize:7, fontFamily:"monospace", minWidth:22,
+              color:"rgba(0,212,255,0.40)" }}>{bloomStr.toFixed(1)}</span>
+          </div>
+          <button onClick={toggleHand} style={{
+            fontSize:7, fontFamily:"monospace", letterSpacing:"0.1em",
+            background: handOn ? "rgba(176,96,255,0.12)" : "transparent",
+            border: `1px solid rgba(176,96,255,${handOn ? 0.5 : 0.20})`,
+            color:  handOn ? "#b060ff" : "rgba(176,96,255,0.35)",
+            padding:"4px 10px", borderRadius:3, cursor:"pointer",
+          }}>{handOn ? `✋ ${gesture}` : "✋ TRACK"}</button>
+          <button onClick={onClose} style={{
+            width:22, height:22, borderRadius:"50%",
+            background:"rgba(239,68,68,0.06)",
+            border:"1px solid rgba(239,68,68,0.22)",
+            color:"rgba(239,68,68,0.5)", cursor:"pointer", fontSize:9,
+            display:"flex", alignItems:"center", justifyContent:"center",
+          }}>✕</button>
+        </div>
+      </div>
+
+      {/* ── Legend ── */}
+      <div style={{
+        position:"absolute", bottom:20, right:16, zIndex:2,
+        display:"flex", flexDirection:"column", gap:5,
+      }}>
+        {Object.entries(PAL_HEX).map(([g, c]) => (
+          <div key={g} style={{ display:"flex", alignItems:"center", gap:7 }}>
+            <div style={{ width:5, height:5, borderRadius:"50%", background:c,
+              boxShadow:`0 0 4px ${c}` }} />
+            <span style={{
+              fontSize:7, letterSpacing:"0.08em", textTransform:"uppercase",
+              fontFamily:"'JetBrains Mono','Fira Code',monospace",
+              color:"rgba(255,255,255,0.20)",
+            }}>{g}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* ── Topology watermark ── */}
+      <div style={{
+        position:"absolute", bottom:58, left:"50%", transform:"translateX(-50%)",
+        fontSize:26, fontWeight:700, letterSpacing:"0.45em",
+        fontFamily:"'JetBrains Mono',monospace",
+        color:"rgba(0,212,255,0.03)",
+        textTransform:"uppercase", pointerEvents:"none", zIndex:1,
+      }}>{topology}</div>
+    </div>
+  );
+}

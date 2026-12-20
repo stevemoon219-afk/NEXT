@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Calculus Rift</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- TITLE SCREEN -->
+  <div id="screen-title" class="screen active">
+    <div class="title-bg"></div>
+    <div class="title-content">
+      <div class="title-integral">∫</div>
+      <h1 class="title-name">CALCULUS RIFT</h1>
+      <p class="title-tagline">Master Calculus I → II → III through interactive puzzles</p>
+      <div class="title-buttons">
+        <button class="btn-primary" onclick="Game.startGame()">▶ BEGIN MISSION</button>
+        <button class="btn-secondary" onclick="Game.showScreen('library')">📚 Formula Library</button>
+        <button class="btn-secondary" onclick="Game.showScreen('progress')">📊 Progress</button>
+      </div>
+      <p class="title-hint">Open index.html in any modern browser — no installation needed</p>
+    </div>
+  </div>
+
+  <!-- WORLD MAP -->
+  <div id="screen-map" class="screen">
+    <div class="map-header">
+      <span class="map-title">◈ CALCULUS RIFT</span>
+      <div class="map-actions">
+        <button class="btn-icon" onclick="Game.showScreen('library')" title="Formula Library">📚</button>
+        <button class="btn-icon" onclick="Game.showScreen('progress')" title="Progress">📊</button>
+        <button class="btn-icon" onclick="Game.showScreen('title')" title="Home">⌂</button>
+      </div>
+    </div>
+    <div class="map-body">
+      <canvas id="world-map-canvas"></canvas>
+      <div id="map-tooltip" class="map-tooltip hidden"></div>
+    </div>
+    <div class="map-legend">
+      <span class="legend-item calc1">● Calculus I</span>
+      <span class="legend-item calc2">● Calculus II</span>
+      <span class="legend-item calc3">● Calculus III</span>
+    </div>
+  </div>
+
+  <!-- REGION SCREEN -->
+  <div id="screen-region" class="screen">
+    <div id="region-header" class="region-header">
+      <button class="btn-back" onclick="Game.showScreen('map')">← Map</button>
+      <span id="region-title-header"></span>
+      <button class="btn-icon" onclick="Game.showScreen('library')">📚</button>
+    </div>
+    <div id="region-content" class="region-content"></div>
+  </div>
+
+  <!-- CHALLENGE SCREEN -->
+  <div id="screen-challenge" class="screen">
+    <div id="challenge-header" class="challenge-header">
+      <button class="btn-back" id="challenge-back-btn">← Region</button>
+      <span id="challenge-title-header"></span>
+      <span id="challenge-badge" class="difficulty-badge"></span>
+    </div>
+    <div id="challenge-content" class="challenge-content"></div>
+  </div>
+
+  <!-- FORMULA LIBRARY -->
+  <div id="screen-library" class="screen">
+    <div class="lib-header">
+      <button class="btn-back" onclick="Game.goBack()">← Back</button>
+      <h2>📚 Formula Library</h2>
+      <input type="search" id="formula-search" placeholder="Search formulas, topics…" oninput="Library.filter(this.value)" autocomplete="off">
+    </div>
+    <div id="library-content" class="library-content"></div>
+  </div>
+
+  <!-- PROGRESS SCREEN -->
+  <div id="screen-progress" class="screen">
+    <div class="prog-header">
+      <button class="btn-back" onclick="Game.goBack()">← Back</button>
+      <h2>📊 Your Progress</h2>
+      <button class="btn-danger" onclick="Progress.confirmReset()">Reset</button>
+    </div>
+    <div id="progress-content" class="progress-content"></div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>

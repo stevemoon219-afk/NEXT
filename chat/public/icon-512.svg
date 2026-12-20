@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0a0a0f"/>
+  <rect x="40" y="40" width="432" height="432" rx="80" fill="#0d0d15"/>
+  <!-- Corner brackets -->
+  <path d="M80 80 L80 130 M80 80 L130 80" stroke="#00d4ff" stroke-width="8" fill="none" stroke-linecap="round"/>
+  <path d="M432 80 L432 130 M432 80 L382 80" stroke="#00d4ff" stroke-width="8" fill="none" stroke-linecap="round"/>
+  <path d="M80 432 L80 382 M80 432 L130 432" stroke="#00d4ff" stroke-width="8" fill="none" stroke-linecap="round"/>
+  <path d="M432 432 L432 382 M432 432 L382 432" stroke="#00d4ff" stroke-width="8" fill="none" stroke-linecap="round"/>
+  <!-- ◈ diamond center -->
+  <polygon points="256,156 336,256 256,356 176,256" fill="none" stroke="#00d4ff" stroke-width="10"/>
+  <polygon points="256,186 306,256 256,326 206,256" fill="#00d4ff" opacity="0.18"/>
+  <!-- N letter -->
+  <text x="256" y="278" text-anchor="middle" font-family="'Orbitron',sans-serif" font-size="88" font-weight="900" fill="#00d4ff" letter-spacing="2">N</text>
+</svg>

@@ -1,0 +1,1209 @@
+import { useState, useEffect, useRef, useCallback } from "react";
+import ParticleCore    from "./components/ParticleCore";
+import RadarSweep      from "./components/RadarSweep";
+import CameraFeed      from "./components/CameraFeed";
+import ScreenFeed      from "./components/ScreenFeed";
+import MediaPopup      from "./components/MediaPopup";
+import WorkspacePanel  from "./components/WorkspacePanel";
+import FieldChat       from "./components/FieldChat";
+import BottomDock      from "./components/BottomDock";
+import SchedulePanel   from "./components/SchedulePanel";
+import MindMap         from "./components/MindMap";
+import InfiniteBoard   from "./components/InfiniteBoard";
+import ResearchMonitor from "./components/ResearchMonitor";
+import NewsScroll      from "./components/NewsScroll";
+import MapView         from "./components/MapView";
+import { useMode, detectIntent } from "./hooks/useMode";
+import { loadSttConfig, sttConfig, correctTranscript, pickAlternative, recordUntilSilence, transcribeBlob } from "./stt";
+import { useStream }    from "./hooks/useStream";
+import { useSchedule }  from "./hooks/useSchedule";
+import { useResearch }  from "./hooks/useResearch";
+
+import { API } from "./api";
+const SC = { STANDBY: "#0ea5e9", LISTENING: "#00ff99", PROCESSING: "#ffaa00", SPEAKING: "#a855f7", ERROR: "#ef4444" };
+const MIN_SILENCE = 3000; // ms gap between TTS ending and mic restarting
+
+// ── Output routing ─────────────────────────────────────────────────────────
+
+// Strip markdown so it doesn't get read aloud character-by-character
+function cleanForSpeech(text) {
+  return text
+    .replace(/```[\s\S]*?```/g, "code block.")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/\*(.+?)\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/_(.+?)_/g, "$1")
+    .replace(/^\s*[-*+]\s+/gm, "")
+    .replace(/^\s*\d+\.\s+/gm, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/\n{2,}/g, ". ")
+    .replace(/\n/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+// Returns true if reply should go to the Workspace Panel instead of TTS
+function needsPanel(text) {
+  return /```/.test(text) || text.length > 300;
+}
+
+// Pull a spoken gist from a reply that's being routed to the panel
+function extractGist(text) {
+  const prose = text.replace(/```[\s\S]*?```/g, "").trim();
+  const sentence = prose.match(/[^\n.!?]{10,}[.!?]/)?.[0]?.trim() || prose.slice(0, 100).trim();
+  return sentence || "Full response on screen.";
+}
+
+const PANEL_ANNOUNCE = {
+  deep: "Thinking it through, sir.",
+  workspace: "Building that for you now, sir.",
+  teach:     "Whiteboard mode engaged, sir.",
+  split:     "Building and explaining simultaneously, sir.",
+};
+
+// ── Design tokens ─────────────────────────────────────────────────────────
+const DS = {
+  bg:        "rgba(3,3,12,0.52)",
+  border:    "rgba(255,255,255,0.05)",
+  borderSub: "rgba(255,255,255,0.04)",
+  text:      "rgba(255,255,255,0.82)",
+  textSub:   "rgba(255,255,255,0.38)",
+  textMuted: "rgba(255,255,255,0.18)",
+  blur:      "blur(20px) saturate(160%)",
+};
+
+function Panel({ label, children, style = {} }) {
+  return (
+    <div style={{
+      background: DS.bg,
+      backdropFilter: DS.blur,
+      border: `1px solid ${DS.border}`,
+      position: "relative", overflow: "hidden",
+      ...style,
+    }}>
+      {label && (
+        <div style={{
+          position: "absolute", top: 0, left: 0, right: 0,
+          padding: "4px 10px",
+          borderBottom: `1px solid ${DS.borderSub}`,
+          fontSize: 7, letterSpacing: "0.25em",
+          color: DS.textMuted, zIndex: 1,
+          display: "flex", justifyContent: "space-between", alignItems: "center",
+        }}>
+          <span>{label}</span>
+          <span>{new Date().toLocaleTimeString("en-US", { hour12: false })}</span>
+        </div>
+      )}
+      <div style={{ paddingTop: label ? 22 : 0, height: "100%", boxSizing: "border-box" }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export default function Next() {
+  const recogRef = useRef(null);
+  const whisperRef = useRef(null);   // active whisper-engine recording session
+  const cancelNextRef = useRef(false);          // true → next rec.onend should discard, not send
+  const restartFailRef = useRef({ count: 0, windowStart: 0 }); // backoff guard for runaway restarts
+  const voiceInputRef = useRef("");
+  const autoRef = useRef(true);
+  const statusRef = useRef("STANDBY");
+  const startVoiceRef = useRef(null);
+  const convRef = useRef([]);
+  const popupIdRef = useRef(0);
+  const activateRef = useRef(null);
+  const speakEndRef = useRef(0);   // timestamp when TTS audio last finished
+  const ttsAudioRef = useRef(null);
+  const isSpeakingRef = useRef(false);
+  const watchingRef = useRef(false);
+  const [watching, setWatching] = useState(false);
+
+  const [status, setStatus] = useState("STANDBY");
+  const [transcript, setTranscript] = useState("");
+  const [response, setResponse] = useState("");
+  const [thought,  setThought]  = useState("");     // live thinking summary (think-out-loud)
+  const [runInfo,  setRunInfo]  = useState(null);   // { model, effort, mode } for the current reply
+  const [inputVal, setInputVal] = useState("");
+  const [log, setLog] = useState([]);
+  const [toolLog, setToolLog] = useState([]);
+  const [screenImage, setScreenImage] = useState(null);   // back-compat: first display
+  const [screenImages, setScreenImages] = useState([]);   // all displays
+  const [mediaPopups, setMediaPopups] = useState([]);
+  const [activated, setActivated] = useState(false);
+  const [sleeping,      setSleeping]      = useState(false);
+  const [captions,      setCaptions]      = useState(false);
+  const [fieldMode,     setFieldMode]     = useState(false);
+  const [offline,       setOffline]       = useState(false);
+  const [showSchedule,  setShowSchedule]  = useState(false);
+  const [showMindMap,   setShowMindMap]   = useState(false);
+  const [showBoard,     setShowBoard]     = useState(false);
+  const [showResearch,  setShowResearch]  = useState(false);
+  const [showNews,      setShowNews]      = useState(false);
+  const [showSidebars,  setShowSidebars]  = useState(true);
+  const [showMap,       setShowMap]       = useState(false);
+  const [mapQuery,      setMapQuery]      = useState("New York");
+  const [pendingConfirm, setPendingConfirm] = useState(null); // { action: string } | null
+
+  const schedule = useSchedule();
+  const research = useResearch();
+  const [now, setNow] = useState(new Date());
+  const [metrics, setMetrics] = useState({ cpu: 42, mem: 67, net: 88, uptime: 0 });
+
+  const { mode, taskName, rawContent, resetMode, appendContent, startMode } = useMode();
+  const { streamMessage, streaming } = useStream();
+
+  useEffect(() => { statusRef.current = status; }, [status]);
+
+  // Double-clap detection before activation
+  useEffect(() => {
+    if (activated) return;
+    let audioCtx, analyser, source, stream, raf;
+    let firstClap = 0;
+    let clapLocked = false;
+
+    const THRESHOLD = 52;
+    const MIN_GAP   = 220;
+    const MAX_GAP   = 1400;
+
+    const start = async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.1;
+        source = audioCtx.createMediaStreamSource(stream);
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+
+        const check = () => {
+          if (activated) return;
+          analyser.getByteFrequencyData(data);
+          const avg = data.reduce((s, v) => s + v, 0) / data.length;
+          const t = Date.now();
+          if (avg > THRESHOLD && !clapLocked) {
+            clapLocked = true;
+            if (firstClap === 0 || t - firstClap > MAX_GAP) {
+              firstClap = t;
+            } else if (t - firstClap >= MIN_GAP) {
+              cleanup();
+              activateRef.current?.();
+              return;
+            }
+          } else if (avg < THRESHOLD * 0.55) {
+            clapLocked = false;
+          }
+          raf = requestAnimationFrame(check);
+        };
+        check();
+      } catch {}
+    };
+
+    const cleanup = () => {
+      cancelAnimationFrame(raf);
+      stream?.getTracks().forEach(t => t.stop());
+      audioCtx?.close();
+    };
+
+    start();
+    return cleanup;
+  }, [activated]);
+
+  // Clock + simulated metrics
+  useEffect(() => {
+    const t = setInterval(() => {
+      setNow(new Date());
+      setMetrics(m => ({
+        cpu: Math.max(5, Math.min(95, m.cpu + (Math.random() - 0.48) * 8)),
+        mem: Math.max(30, Math.min(92, m.mem + (Math.random() - 0.5) * 4)),
+        net: Math.max(10, Math.min(99, m.net + (Math.random() - 0.5) * 12)),
+        uptime: m.uptime + 1,
+      }));
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Poll screenshot — 5 s normally, 2 s while in watch mode
+  useEffect(() => {
+    if (!activated) return;
+    const poll = async () => {
+      try {
+        const r = await fetch(`${API}/screenshot`);
+        const d = await r.json();
+        if (d.image) setScreenImage(d.image);
+        if (d.images) setScreenImages(d.images);
+      } catch {}
+    };
+    poll();
+    const t = setInterval(poll, watching ? 2000 : 5000);
+    return () => clearInterval(t);
+  }, [activated, watching]);
+
+  // Auto-restart listening after STANDBY.
+  // Always wait MIN_SILENCE ms after TTS ends so the mic never catches NEXT's echo.
+  useEffect(() => {
+    if (status !== "STANDBY" || !autoRef.current || !activated) return;
+
+    const elapsed = Date.now() - speakEndRef.current;
+    const wait    = Math.max(600, MIN_SILENCE - elapsed); // at least 600 ms even on first boot
+
+    const t = setTimeout(() => {
+      // Final guard: don't start if TTS audio (Kokoro or fallback) is somehow still going
+      if (isSpeakingRef.current || window.speechSynthesis.speaking || window.speechSynthesis.pending) return;
+      startVoiceRef.current?.();
+    }, wait);
+
+    return () => clearTimeout(t);
+  }, [status, activated]);
+
+  const stopSpeak = useCallback(() => {
+    if (ttsAudioRef.current) {
+      ttsAudioRef.current.pause();
+      ttsAudioRef.current.src = "";
+      ttsAudioRef.current = null;
+    }
+    window.speechSynthesis.cancel();
+    isSpeakingRef.current = false;
+  }, []);
+
+  const speak = useCallback(async (text) => {
+    // 1. Kill the mic first — completely, before any audio plays
+    if (recogRef.current) {
+      try { recogRef.current.abort(); } catch {} whisperRef.current?.cancel();
+      recogRef.current = null;
+    }
+    stopSpeak();
+    isSpeakingRef.current = true;
+
+    const done = () => {
+      speakEndRef.current = Date.now();
+      isSpeakingRef.current = false;
+      setStatus("STANDBY");
+    };
+
+    try {
+      const r = await fetch(`${API}/tts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (!r.ok) throw new Error(`TTS ${r.status}`);
+      const blob = await r.blob();
+      const url  = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      ttsAudioRef.current = audio;
+      audio.onended = () => { URL.revokeObjectURL(url); done(); };
+      audio.onerror = () => { URL.revokeObjectURL(url); done(); };
+      setTimeout(() => audio.play(), 200);
+    } catch {
+      // Fallback: browser speechSynthesis with Daniel/male-voice priority
+      const s = window.speechSynthesis;
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 0.90; u.pitch = 0.80; u.volume = 1;
+      const go = () => {
+        const v = s.getVoices();
+        const PRIORITY = [
+          "Daniel", "Malcolm", "Google UK English Male",
+          "Microsoft George Online (Natural)", "Microsoft Ryan Online (Natural)",
+          "Microsoft Guy Online (Natural)", "Microsoft Mark Online (Natural)",
+          "Tom", "Alex", "Aaron", "Evan", "Google US English",
+        ];
+        const found =
+          PRIORITY.reduce((acc, name) => acc || v.find(x => x.name === name || x.name.includes(name)), null) ||
+          v.find(x => x.lang?.startsWith("en") &&
+            !["female","zira","siri","samantha","victoria","karen","moira","tessa","fiona"]
+              .some(w => x.name.toLowerCase().includes(w)));
+        if (found) u.voice = found;
+        u.onend = done;
+        u.onerror = done;
+        setTimeout(() => s.speak(u), 200);
+      };
+      s.getVoices().length ? go() : (s.onvoiceschanged = go);
+    }
+  }, [stopSpeak]);
+
+  const shutdown = useCallback(() => {
+    speak("Standing by, sir. Neural interface going offline.");
+    setTimeout(async () => {
+      try { await fetch(`${API}/shutdown`, { method: "POST" }); } catch {}
+      // window.close() is blocked by Chrome for user-opened tabs — show offline screen instead
+      setOffline(true);
+    }, 2800);
+  }, [speak]);
+
+  const sleep = useCallback(() => {
+    speak("Going to sleep, sir. Clap twice or tap to wake me.");
+    setTimeout(() => {
+      stopSpeak();
+      if (recogRef.current) { try { recogRef.current.abort(); } catch {} whisperRef.current?.cancel(); recogRef.current = null; }
+      autoRef.current = false;
+      resetMode();
+      setStatus("STANDBY");
+      setTranscript("");
+      setResponse("");
+      setSleeping(true);
+      setActivated(false);
+    }, 2600);
+  }, [speak, resetMode, stopSpeak]);
+
+  const SHUTDOWN_PHRASES = ["shut down", "shutdown", "close next", "go offline", "power down", "stand down", "turn yourself off", "close yourself", "goodbye next"];
+  const SLEEP_PHRASES    = ["go to sleep", "sleep mode", "sleep now", "hibernate", "take a rest", "standby mode", "go standby", "rest now", "snooze"];
+  const WATCH_ON_RE      = /\b(watch (this|my screen|the screen)|look at (this|my screen|the screen)|keep an eye on (this|my screen|the screen))\b/i;
+  const WATCH_OFF_RE     = /\bstop watching\b/i;
+
+  const sendMessage = useCallback(async (text) => {
+    if (!text.trim()) return;
+    if (SHUTDOWN_PHRASES.some(p => text.toLowerCase().includes(p))) { shutdown(); return; }
+    if (SLEEP_PHRASES.some(p => text.toLowerCase().includes(p)))    { sleep();    return; }
+
+    // Watch mode — silent toggle, no chat response (Response Awareness: stay silent)
+    if (WATCH_ON_RE.test(text))  { watchingRef.current = true;  setWatching(true);  setStatus("STANDBY"); setTranscript(text); setInputVal(""); return; }
+    if (WATCH_OFF_RE.test(text)) { watchingRef.current = false; setWatching(false); setStatus("STANDBY"); setTranscript(text); setInputVal(""); return; }
+
+    // Pending confirmation — cancel if user declines
+    if (pendingConfirm) {
+      if (/\b(no|cancel|abort|stop|never mind|forget it|negative)\b/i.test(text)) {
+        setPendingConfirm(null);
+        speak("Cancelled, sir.");
+        setStatus("STANDBY");
+        return;
+      }
+      // Affirmative or anything else — clear the gate and let it fall through to the API
+      setPendingConfirm(null);
+    }
+
+    // Map intent — "show me a map of X", "map of X", "where is X"
+    const mapMatch = text.match(/(?:show (?:me )?(?:a )?map of|map of|where is|navigate to|open map of)\s+(.+)/i);
+    if (mapMatch) {
+      setMapQuery(mapMatch[1].trim());
+      setShowMap(true);
+      speak(`Showing map of ${mapMatch[1].trim()}, sir.`);
+      return;
+    }
+
+    const intent = detectIntent(text);
+    // Internal system triggers — don't show in chat log or transcript
+    const isGreeting = text === "greet" || text === "wake";
+    const msgs = isGreeting
+      ? [...convRef.current]
+      : [...convRef.current, { role: "user", content: text }];
+    convRef.current = msgs;
+    setLog([...msgs]);
+    if (!isGreeting) setTranscript(text);
+    setResponse("");
+    setStatus("PROCESSING");
+    setInputVal("");
+    let screens = [];
+    if (!isGreeting) {
+      try {
+        const r = await fetch(`${API}/screenshot`);
+        const d = await r.json();
+        screens = d.images || (d.image ? [d.image] : []);
+        if (d.image) setScreenImage(d.image);
+        if (d.images) setScreenImages(d.images);
+      } catch {}
+    }
+
+    if (intent !== "normal") {
+      // Streaming mode — open workspace/whiteboard panel
+      startMode(intent, text);
+      const announcement = PANEL_ANNOUNCE[intent] || "Processing, sir.";
+      setResponse(announcement);
+      setStatus("SPEAKING");
+      speak(announcement);
+
+      streamMessage({
+        message: text,
+        intent,
+        screens,
+        onChunk: (chunk) => appendContent(chunk),
+        onThinking: (t) => setThought(prev => (prev + t).slice(-600)),
+        onStart: (info) => { setThought(""); setRunInfo(info); },
+        onDone: (full) => {
+          setThought("");
+          const full2 = [...msgs, { role: "assistant", content: full }];
+          convRef.current = full2;
+          setLog([...full2]);
+        },
+        onError: () => {
+          setResponse("Streaming disruption, sir.");
+          setStatus("ERROR");
+        },
+      });
+    } else {
+      // Streamed reply (tool-capable) — text is collected and post-processed once complete,
+      // while thinking summaries show live in the THINKING line.
+      try {
+        const data = await new Promise((resolve, reject) => {
+          streamMessage({
+            message: text, intent: "normal", screens,
+            onChunk:    () => {},
+            onThinking: (t) => setThought(prev => (prev + t).slice(-600)),
+            onStart:    (info) => { setThought(""); setRunInfo(info); },
+            onDone:     (full, ev) => resolve({ reply: full, tools: ev?.tools || [], media: ev?.media || null }),
+            onError:    (e) => reject(new Error(e || "stream error")),
+          });
+        });
+        setThought("");
+
+        const full2 = [...msgs, { role: "assistant", content: data.reply }];
+        convRef.current = full2;
+        setLog([...full2]);
+
+        if (data.tools?.length) {
+          setToolLog(prev => [
+            ...data.tools.map(t => ({ ...t, ts: Date.now() })),
+            ...prev,
+          ].slice(0, 30));
+        }
+
+        if (data.media) {
+          const id = ++popupIdRef.current;
+          const topic = data.tools?.find(t => t.tool === "search_image")?.input?.replace(/.*"topic":"([^"]+)".*/, "$1") || "";
+          setMediaPopups(prev => [{ id, url: data.media, topic }, ...prev].slice(0, 3));
+        }
+
+        // Gate: AI is asking for confirmation before a consequential action
+        if (data.reply.startsWith("CONFIRM:")) {
+          const action = data.reply.slice(8).trim();
+          setPendingConfirm({ action });
+          const spoken = cleanForSpeech(`${action} — shall I proceed, sir?`);
+          setResponse(spoken);
+          setStatus("SPEAKING");
+          speak(spoken);
+          return;
+        }
+
+        // Route: long or code-containing replies go to the Workspace Panel
+        if (needsPanel(data.reply)) {
+          const gist = extractGist(data.reply);
+          const label = data.reply.replace(/```[\s\S]*?```/g, "").slice(0, 40).trim() || "Response";
+          startMode("workspace", label);
+          appendContent(data.reply);
+          const spoken = cleanForSpeech(`On the Panel — ${gist}`);
+          setResponse(spoken);
+          setStatus("SPEAKING");
+          speak(spoken);
+        } else {
+          const spoken = cleanForSpeech(data.reply);
+          setResponse(spoken);
+          setStatus("SPEAKING");
+          speak(spoken);
+        }
+      } catch {
+        setResponse("Network error, sir. Backend may be down.");
+        setStatus("ERROR");
+      }
+    }
+  }, [speak, shutdown, sleep, streamMessage, startMode, appendContent, pendingConfirm]);
+
+  // ── Whisper engine: record locally until silence, transcribe on the backend ──
+  const startWhisperVoice = useCallback(async () => {
+    setStatus("LISTENING");
+    setTranscript("");
+    voiceInputRef.current = "";
+    try {
+      const session = await recordUntilSilence();
+      whisperRef.current = session;
+      const blob = await session.done;
+      whisperRef.current = null;
+      if (cancelNextRef.current) { cancelNextRef.current = false; setStatus("STANDBY"); return; }
+      if (!blob) {
+        setStatus("STANDBY");
+        const now = Date.now();
+        const w = restartFailRef.current;
+        if (now - w.windowStart > 8000) { w.windowStart = now; w.count = 0; }
+        if (++w.count >= 4) { autoRef.current = false; setResponse("Mic having trouble, sir — tap to retry."); }
+        return;
+      }
+      setStatus("PROCESSING");
+      setTranscript("…");
+      const q = await transcribeBlob(blob);
+      if (q) { restartFailRef.current = { count: 0, windowStart: 0 }; setTranscript(q); sendMessage(q); }
+      else setStatus("STANDBY");
+    } catch (e) {
+      console.warn("whisper stt:", e);
+      whisperRef.current = null;
+      setResponse("Local transcription unavailable, sir.");
+      setStatus("STANDBY");
+    }
+  }, [sendMessage]);
+
+  const startVoice = useCallback(() => {
+    const s = statusRef.current;
+    if (s === "PROCESSING" || s === "SPEAKING" || s === "LISTENING") return;
+    // Don't start if synthesis is still audible
+    if (isSpeakingRef.current || window.speechSynthesis.speaking || window.speechSynthesis.pending) return;
+    // Don't start if we just finished speaking (belt-and-suspenders)
+    if (Date.now() - speakEndRef.current < MIN_SILENCE) return;
+    if (sttConfig().stt_engine === "whisper") { startWhisperVoice(); return; }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { setResponse("Voice recognition unavailable, sir."); return; }
+    if (recogRef.current) { try { recogRef.current.abort(); } catch {} whisperRef.current?.cancel(); }
+
+    const rec = new SR();
+    // continuous = true  → browser won't auto-stop on short pauses
+    // interimResults = true → we see words appear live as you speak
+    rec.continuous      = true;
+    rec.interimResults  = true;
+    rec.lang            = "en-US";
+    rec.maxAlternatives = 3;   // lets pickAlternative prefer a hypothesis containing a known term
+
+    let finalText    = "";       // confirmed words so far
+    let silenceTimer = null;     // fires rec.stop() after user goes quiet
+    const SILENCE_MS = 2800;     // ms of silence before we decide you're done — generous for thinking pauses
+
+    const scheduleStop = () => {
+      clearTimeout(silenceTimer);
+      silenceTimer = setTimeout(() => {
+        try { rec.stop(); } catch {}
+      }, SILENCE_MS);
+    };
+
+    rec.onresult = e => {
+      // Reset the silence clock every time new speech arrives
+      scheduleStop();
+
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) {
+          finalText += pickAlternative(e.results[i]) + " ";
+        } else {
+          interim += e.results[i][0].transcript;
+        }
+      }
+      // Show the running total + current interim word(s)
+      const display = (finalText + interim).trim();
+      setTranscript(display);
+      voiceInputRef.current = display;
+    };
+
+    rec.onend = () => {
+      clearTimeout(silenceTimer);
+
+      // Manual cancel (toggleVoice "redo") — discard everything, no send
+      if (cancelNextRef.current) {
+        cancelNextRef.current = false;
+        voiceInputRef.current = "";
+        setTranscript("");
+        setStatus("STANDBY");
+        return;
+      }
+
+      // Use finalText first (fully confirmed); fall back to voiceInputRef
+      const q = correctTranscript((finalText.trim() || voiceInputRef.current).trim());
+      voiceInputRef.current = "";
+
+      if (q) {
+        restartFailRef.current = { count: 0, windowStart: 0 }; // real speech — reset backoff
+        sendMessage(q);
+        return;
+      }
+
+      // Empty end (no speech at all) — track runaway-restart backoff
+      setStatus("STANDBY");
+      const now = Date.now();
+      const w = restartFailRef.current;
+      if (now - w.windowStart > 8000) { w.windowStart = now; w.count = 0; }
+      w.count += 1;
+      if (w.count >= 4) {
+        // Mic is cycling on/off without ever catching speech — stop auto-restart loop
+        autoRef.current = false;
+        setResponse("Mic having trouble, sir — tap to retry.");
+      }
+    };
+
+    rec.onerror = e => {
+      clearTimeout(silenceTimer);
+      // "no-speech" just means silence — not an error worth surfacing
+      if (e.error !== "aborted" && e.error !== "no-speech") setStatus("STANDBY");
+    };
+
+    recogRef.current = rec;
+    rec.start();
+    // Kick off the initial silence timer — if user never speaks, we'll stop cleanly
+    scheduleStop();
+    setStatus("LISTENING");
+    setTranscript("");
+    finalText = "";
+  }, [sendMessage, startWhisperVoice]);
+
+  useEffect(() => { startVoiceRef.current = startVoice; }, [startVoice]);
+
+  // STT config (engine, vocabulary, corrections) — refreshed periodically so NEXT's self-edits apply live
+  useEffect(() => { loadSttConfig(true); const t = setInterval(() => loadSttConfig(true), 60_000); return () => clearInterval(t); }, []);
+
+  // Interrupt NEXT mid-sentence and start listening immediately
+  const interrupt = useCallback(() => {
+    stopSpeak();
+    if (recogRef.current) { try { recogRef.current.abort(); } catch {} whisperRef.current?.cancel(); recogRef.current = null; }
+    speakEndRef.current = 0;       // bypass min-silence guard
+    statusRef.current = "STANDBY"; // make startVoice think we're idle
+    setStatus("STANDBY");
+    setResponse("");
+    setTimeout(() => startVoiceRef.current?.(), 80);
+  }, [stopSpeak]);
+
+  // Voice-amplitude interrupt — if user speaks louder than speaker bleed while NEXT talks, cut it off
+  useEffect(() => {
+    if (status !== "SPEAKING" || !activated) return;
+    let audioCtx, analyser, source, stream, raf;
+    const THRESHOLD = 68; // 0-255; speaker bleed ~20-40, direct speech ~70+
+
+    const start = async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.15;
+        source = audioCtx.createMediaStreamSource(stream);
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const check = () => {
+          if (statusRef.current !== "SPEAKING") { cleanup(); return; }
+          analyser.getByteFrequencyData(data);
+          const avg = data.reduce((s, v) => s + v, 0) / data.length;
+          if (avg > THRESHOLD) { cleanup(); interrupt(); return; }
+          raf = requestAnimationFrame(check);
+        };
+        // Short delay so NEXT's first audio burst doesn't trigger immediately
+        setTimeout(check, 600);
+      } catch {}
+    };
+    const cleanup = () => {
+      cancelAnimationFrame(raf);
+      stream?.getTracks().forEach(t => t.stop());
+      audioCtx?.close();
+    };
+    start();
+    return cleanup;
+  }, [status, activated, interrupt]);
+
+  const activate = useCallback((wasSleeping) => {
+    const s = window.speechSynthesis;
+    s.speak(Object.assign(new SpeechSynthesisUtterance(" "), { volume: 0 }));
+    setSleeping(false);
+    setActivated(true);
+    autoRef.current = true;
+    setTimeout(() => {
+      sendMessage(wasSleeping ? "wake" : "greet");
+    }, 600);
+  }, [sendMessage]);
+
+  useEffect(() => { activateRef.current = activate; }, [activate]);
+
+  const toggleVoice = useCallback(() => {
+    if (status === "SPEAKING") {
+      interrupt();                   // cut NEXT off and listen
+    } else if (status === "LISTENING") {
+      // Manual stop = cancel/redo, not send — lets you discard a bad capture and retry
+      cancelNextRef.current = true;
+      autoRef.current = false;
+      recogRef.current?.stop(); whisperRef.current?.stop();
+      setStatus("STANDBY");
+    } else {
+      autoRef.current = true;
+      startVoice();
+    }
+  }, [status, startVoice, interrupt]);
+
+  const panelOpen     = mode !== "normal";
+  const showWorkspace = mode === "workspace" || mode === "split";
+  const showTeachBoard = mode === "teach" || mode === "split";
+
+  const color = SC[status] || SC.STANDBY;
+  const busy  = status === "PROCESSING";
+  const fmtTime = d => d.toLocaleTimeString("en-US", { hour12: false });
+  const fmtDate = d => d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+  const uptime  = `${String(Math.floor(metrics.uptime / 3600)).padStart(2,"0")}:${String(Math.floor((metrics.uptime%3600)/60)).padStart(2,"0")}:${String(metrics.uptime%60).padStart(2,"0")}`;
+
+  // Dynamic border aura — spec: idle/listen=sapphire, processing=cyan, speaking=emerald
+  const AURA = {
+    STANDBY:    "rgba(30,58,138,0.6)",
+    LISTENING:  "rgba(30,58,138,0.9)",
+    PROCESSING: "rgba(6,182,212,0.7)",
+    SPEAKING:   "rgba(16,185,129,0.7)",
+    ERROR:      "rgba(239,68,68,0.6)",
+  };
+  const auraColor = AURA[status] || AURA.STANDBY;
+
+  // Any content occupying the center stage (sphere docks)
+  const contentActive = panelOpen || fieldMode || showWorkspace || showTeachBoard
+    || showMap || showBoard || showMindMap;
+
+  const SID = 160; // sidebar width px
+
+  return (
+    <div style={{
+      width: "100vw", height: "100vh", background: "#03030c",
+      color: DS.text, fontFamily: "'Share Tech Mono','Orbitron',monospace",
+      overflow: "hidden", position: "relative",
+      boxShadow: `inset 0 0 80px ${auraColor}`,
+      transition: "box-shadow 0.7s ease",
+    }}>
+      {/* ── Global styles ── */}
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&family=Caveat:wght@400;700&display=swap');
+        * { box-sizing: border-box; }
+        ::-webkit-scrollbar { width: 2px; }
+        ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); }
+        @keyframes n-pulse  { 0%,100%{opacity:1}  50%{opacity:0.15} }
+        @keyframes n-wave   { 0%,100%{transform:scaleY(1)} 50%{transform:scaleY(0.2)} }
+        @keyframes n-blink  { 0%,100%{opacity:0.9} 50%{opacity:0.1} }
+        @keyframes n-scan   { 0%{transform:translateY(-100%)} 100%{transform:translateY(100vh)} }
+        @keyframes n-fadein { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
+        @keyframes n-center-in { from{opacity:0;transform:scale(0.96)} to{opacity:1;transform:scale(1)} }
+        input::placeholder { color: rgba(255,255,255,0.15); }
+        button:hover:not(:disabled) { filter: brightness(1.25); }
+        @keyframes n-watch-pulse { 0%,100%{opacity:0.55} 50%{opacity:1} }
+      `}</style>
+
+      {/* Watch-mode border + label — silent visual indicator, no chat response */}
+      {watching && (
+        <div style={{
+          position: "fixed", inset: 0, pointerEvents: "none", zIndex: 9999,
+          border: "2px solid #06b6d4", boxShadow: `inset 0 0 40px #06b6d455`,
+          animation: "n-watch-pulse 2.4s ease-in-out infinite",
+        }}>
+          <div style={{
+            position: "absolute", top: 14, left: "50%", transform: "translateX(-50%)",
+            display: "flex", alignItems: "center", gap: 8,
+            padding: "5px 14px", borderRadius: 4,
+            background: "rgba(3,3,12,0.85)", border: `1px solid #06b6d4`,
+            fontSize: 11, letterSpacing: 2, color: "#06b6d4",
+          }}>
+            <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#06b6d4", animation: "n-pulse 1.4s infinite" }} />
+            WATCHING
+          </div>
+        </div>
+      )}
+
+      {/* Very subtle grid — much less prominent */}
+      <div style={{
+        position:"fixed", inset:0, pointerEvents:"none", zIndex:0,
+        background:"linear-gradient(rgba(255,255,255,0.006) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,0.006) 1px,transparent 1px)",
+        backgroundSize:"60px 60px",
+      }} />
+
+      {/* Corner markers — thinner, more transparent */}
+      {[{t:12,l:12},{t:12,r:12},{b:12,l:12},{b:12,r:12}].map((p,i)=>(
+        <div key={i} style={{
+          position:"fixed", pointerEvents:"none", zIndex:10,
+          top:p.t, bottom:p.b, left:p.l, right:p.r,
+          width:16, height:16,
+          borderTop:    p.t !== undefined ? "1px solid rgba(255,255,255,0.12)" : "none",
+          borderBottom: p.b !== undefined ? "1px solid rgba(255,255,255,0.12)" : "none",
+          borderLeft:   p.l !== undefined ? "1px solid rgba(255,255,255,0.12)" : "none",
+          borderRight:  p.r !== undefined ? "1px solid rgba(255,255,255,0.12)" : "none",
+        }}/>
+      ))}
+
+      {/* ── Activation / sleep overlay ── */}
+      {!activated && (
+        <div onClick={() => activate(sleeping)} style={{
+          position:"fixed", inset:0, zIndex:200, cursor:"pointer",
+          display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:18,
+          background: sleeping ? "rgba(3,3,12,0.98)" : "rgba(3,3,12,0.96)",
+          transition:"background 0.6s",
+        }}>
+          <div style={{
+            width:72, height:72, borderRadius:"50%",
+            border:`1px solid rgba(255,255,255,${sleeping?0.08:0.2})`,
+            boxShadow:`0 0 40px ${sleeping?"rgba(14,165,233,0.06)":"rgba(14,165,233,0.18)"}`,
+            display:"flex", alignItems:"center", justifyContent:"center",
+            fontSize:28, color: sleeping ? "rgba(255,255,255,0.2)" : "rgba(255,255,255,0.6)",
+            animation: sleeping ? "n-pulse 3s ease-in-out infinite" : "none",
+          }}>{sleeping ? "◌" : "⬡"}</div>
+          <div style={{
+            fontSize:sleeping?10:13, letterSpacing:"0.45em",
+            color: sleeping ? "rgba(255,255,255,0.25)" : "rgba(255,255,255,0.7)",
+            fontFamily:"'Orbitron',monospace", fontWeight:700,
+          }}>{sleeping ? "NEXT IS SLEEPING" : "INITIALIZE NEXT"}</div>
+          {!sleeping && (
+            <div style={{fontSize:7,letterSpacing:"0.25em",color:"rgba(255,255,255,0.18)"}}>
+              NOT EXACTLY AN XTREME TECHNOLOGIST · v2.0
+            </div>
+          )}
+          <div style={{fontSize:7,letterSpacing:"0.18em",color:"rgba(255,255,255,0.12)",marginTop:4}}>
+            TAP · OR · CLAP TWICE{sleeping?" TO WAKE":""}
+          </div>
+          {sleeping && (
+            <div style={{display:"flex",gap:5,marginTop:4}}>
+              {[0,1,2].map(i=><div key={i} style={{
+                width:5,height:5,borderRadius:"50%",background:"rgba(14,165,233,0.25)",
+                animation:`n-pulse 2.5s ${i*0.4}s ease-in-out infinite`,
+              }}/>)}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── Minimal header ── */}
+      <div style={{
+        position:"fixed", top:0, left:0, right:0, height:40, zIndex:100,
+        backdropFilter:DS.blur,
+        background:"rgba(3,3,12,0.65)",
+        borderBottom:`1px solid ${DS.borderSub}`,
+        display:"flex", alignItems:"center", justifyContent:"space-between",
+        padding:"0 16px",
+      }}>
+        {/* Left */}
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <button onClick={shutdown} title="Shut down" style={{
+            width:18, height:18, borderRadius:"50%",
+            background:"rgba(239,68,68,0.06)", border:"1px solid rgba(239,68,68,0.25)",
+            color:"rgba(239,68,68,0.5)", cursor:"pointer", fontSize:8,
+            display:"flex",alignItems:"center",justifyContent:"center",
+          }}>✕</button>
+          <span style={{fontFamily:"'Orbitron',monospace",fontWeight:900,fontSize:14,
+            letterSpacing:"0.35em",color:"rgba(255,255,255,0.85)",
+            textShadow:"0 0 20px rgba(14,165,233,0.4)"}}>NEXT</span>
+          {(panelOpen||fieldMode) && (
+            <span style={{fontSize:7,letterSpacing:"0.15em",
+              color:"rgba(255,255,255,0.25)",fontFamily:"monospace"}}>
+              {(fieldMode?"FIELD":mode).toUpperCase()} MODE
+            </span>
+          )}
+        </div>
+        {/* Center — status */}
+        <div style={{display:"flex",alignItems:"center",gap:12}}>
+          {streaming && (
+            <div style={{display:"flex",gap:3}}>
+              {[0,1,2].map(i=><div key={i} style={{width:4,height:4,borderRadius:"50%",
+                background:color,animation:`n-pulse 0.8s ${i*0.15}s infinite`}}/>)}
+            </div>
+          )}
+          <span style={{width:6,height:6,borderRadius:"50%",display:"inline-block",
+            background:color,boxShadow:`0 0 6px ${color}`,
+            animation:status!=="STANDBY"?"n-pulse 1.1s infinite":"none"}}/>
+          <span style={{fontSize:8,letterSpacing:"0.2em",color:"rgba(255,255,255,0.4)",fontFamily:"monospace"}}>
+            {status}
+          </span>
+        </div>
+        {/* Right — time */}
+        <div style={{display:"flex",gap:16,fontSize:7,color:DS.textMuted,letterSpacing:"0.12em",fontFamily:"monospace"}}>
+          <span>{fmtDate(now)}</span>
+          <span style={{color:"rgba(255,255,255,0.4)"}}>{fmtTime(now)}</span>
+          <span>UP {uptime}</span>
+        </div>
+      </div>
+
+      {/* ── LEFT SIDEBAR (HUD overlay) ── */}
+      {showSidebars && (
+        <div style={{
+          position:"fixed", top:40, left:0, bottom:54,
+          width:SID, zIndex:20,
+          backdropFilter:DS.blur,
+          background:"rgba(3,3,12,0.45)",
+          borderRight:`1px solid ${DS.border}`,
+          display:"flex", flexDirection:"column",
+          opacity: contentActive ? 0.5 : 1,
+          transition:"opacity 0.4s",
+          overflow:"hidden",
+        }}>
+          {/* Vitals */}
+          <div style={{padding:"10px 12px 8px",borderBottom:`1px solid ${DS.borderSub}`,flexShrink:0}}>
+            <div style={{fontSize:6,letterSpacing:"0.22em",color:DS.textMuted,marginBottom:8}}>VITALS</div>
+            {[
+              {label:"CPU",val:metrics.cpu,c:metrics.cpu>80?"#ef4444":"rgba(255,255,255,0.55)"},
+              {label:"MEM",val:metrics.mem,c:metrics.mem>85?"#ef4444":"rgba(255,255,255,0.55)"},
+              {label:"NET",val:metrics.net,c:"rgba(255,255,255,0.55)"},
+            ].map(({label,val,c})=>(
+              <div key={label} style={{marginBottom:7}}>
+                <div style={{display:"flex",justifyContent:"space-between",marginBottom:2}}>
+                  <span style={{fontSize:7,letterSpacing:"0.15em",color:DS.textMuted}}>{label}</span>
+                  <span style={{fontSize:7,color:c,fontVariantNumeric:"tabular-nums"}}>{Math.round(val)}%</span>
+                </div>
+                <div style={{height:2,background:"rgba(255,255,255,0.06)",borderRadius:1}}>
+                  <div style={{
+                    height:"100%",width:`${val}%`,
+                    background:`linear-gradient(90deg,rgba(255,255,255,0.3),${c})`,
+                    borderRadius:1,transition:"width 0.5s",
+                  }}/>
+                </div>
+              </div>
+            ))}
+            <div style={{marginTop:6,fontSize:6,color:DS.textMuted,letterSpacing:"0.12em",lineHeight:1.9}}>
+              <div>MEMORY · {log.length} RECORDS</div>
+              <div>ARC · {Math.round(88+Math.sin(metrics.uptime*0.1)*4)}%</div>
+            </div>
+          </div>
+          {/* Log */}
+          <div style={{flex:1,overflowY:"auto",padding:"8px 10px",display:"flex",flexDirection:"column",gap:3}}>
+            <div style={{fontSize:6,letterSpacing:"0.22em",color:DS.textMuted,marginBottom:4}}>LOG</div>
+            {log.length===0&&<span style={{fontSize:7,color:DS.textMuted}}>AWAITING INPUT…</span>}
+            {log.slice(-14).map((m,i)=>(
+              <div key={i} style={{
+                padding:"3px 7px",borderRadius:3,
+                background:m.role==="user"?"rgba(255,255,255,0.03)":"rgba(255,255,255,0.02)",
+                border:`1px solid ${m.role==="user"?"rgba(255,255,255,0.06)":"rgba(255,255,255,0.04)"}`,
+              }}>
+                <div style={{fontSize:5,letterSpacing:"0.18em",color:DS.textMuted,marginBottom:1}}>
+                  {m.role==="user"?"SIR":"NEXT"}
+                </div>
+                <div style={{fontSize:8,color:m.role==="user"?"rgba(255,255,255,0.65)":"rgba(255,255,255,0.5)",lineHeight:1.4}}>
+                  {m.content.length>80?m.content.slice(0,80)+"…":m.content}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ── RIGHT SIDEBAR ── */}
+      {showSidebars && !contentActive && (
+        <div style={{
+          position:"fixed", top:40, right:0, bottom:54,
+          width:SID, zIndex:20,
+          backdropFilter:DS.blur,
+          background:"rgba(3,3,12,0.45)",
+          borderLeft:`1px solid ${DS.border}`,
+          display:"flex", flexDirection:"column", overflow:"hidden",
+        }}>
+          <div style={{padding:"10px 12px 6px",borderBottom:`1px solid ${DS.borderSub}`,flexShrink:0}}>
+            <div style={{fontSize:6,letterSpacing:"0.22em",color:DS.textMuted,marginBottom:6}}>RADAR</div>
+            <div style={{height:140}}><RadarSweep/></div>
+          </div>
+          <div style={{flex:1,overflowY:"auto",padding:"8px 10px"}}>
+            <div style={{fontSize:6,letterSpacing:"0.22em",color:DS.textMuted,marginBottom:6}}>TOOLS</div>
+            {toolLog.length===0&&<span style={{fontSize:7,color:DS.textMuted}}>NO ACTIVE TOOLS</span>}
+            {toolLog.slice(0,8).map((t,i)=>(
+              <div key={i} style={{marginBottom:5}}>
+                <div style={{fontSize:7,color:"rgba(255,255,255,0.45)",letterSpacing:"0.1em"}}>{t.tool}</div>
+                <div style={{fontSize:7,color:DS.textMuted,lineHeight:1.35}}>{t.out?.slice(0,50)}…</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ── CENTER STAGE: Particle sphere (IDLE state) ── */}
+      <div style={{
+        position:"fixed",
+        top:40,
+        left: showSidebars ? SID : 0,
+        right: (showSidebars && !contentActive) ? SID : 0,
+        bottom:54,
+        zIndex:5,
+        opacity: contentActive ? 0 : 1,
+        transition:"opacity 0.45s ease, left 0.3s, right 0.3s",
+        pointerEvents: contentActive ? "none" : "auto",
+      }}>
+        {fieldMode ? (
+          <div style={{width:"100%",height:"100%",paddingBottom:0}}>
+            <FieldChat log={log} transcript={transcript} response={response} status={status}/>
+          </div>
+        ) : (
+          <ParticleCore status={status} paused={showMap || showMindMap}/>
+        )}
+
+        {/* Response overlay */}
+        {/* Think-out-loud: latest thinking summary while a reply is being worked out */}
+        {thought && (status === "PROCESSING" || streaming) && (
+          <div style={{
+            position:"fixed", top:52, left:"50%", transform:"translateX(-50%)", zIndex:95,
+            maxWidth:"min(720px, 70vw)", padding:"6px 12px",
+            background:"rgba(4,6,14,0.72)", border:"1px solid rgba(255,170,0,0.22)", backdropFilter:"blur(8px)",
+            fontFamily:"'Share Tech Mono', monospace", fontSize:9, letterSpacing:"0.08em", lineHeight:1.5,
+            color:"rgba(255,190,80,0.78)", whiteSpace:"pre-wrap", pointerEvents:"none",
+            animation:"n-fadein 0.25s ease-out",
+          }}>
+            <span style={{ opacity:0.55, letterSpacing:"0.22em" }}>◈ THINKING{runInfo?.effort ? ` · ${runInfo.effort.toUpperCase()}` : ""}{runInfo?.mode && runInfo.mode !== "normal" ? ` · ${runInfo.mode.toUpperCase()}` : ""}</span>
+            {"\n"}{thought.slice(-320)}
+          </div>
+        )}
+        {!fieldMode && response && (status==="SPEAKING"||status==="STANDBY") && !captions && (
+          <div style={{
+            position:"absolute",bottom:80,left:"50%",transform:"translateX(-50%)",
+            width:"60%",textAlign:"center",
+            fontSize:13,lineHeight:1.65,
+            color:status==="SPEAKING"?"rgba(255,255,255,0.85)":"rgba(255,255,255,0.55)",
+            fontFamily:"'Share Tech Mono',monospace",letterSpacing:"0.04em",
+          }}>{response}</div>
+        )}
+        {/* Transcript */}
+        {!fieldMode && transcript && status==="LISTENING" && !captions && (
+          <div style={{
+            position:"absolute",bottom:80,left:"50%",transform:"translateX(-50%)",
+            width:"55%",textAlign:"center",
+            fontSize:12,color:"rgba(0,255,153,0.75)",lineHeight:1.5,
+          }}>{transcript}</div>
+        )}
+        {/* Captions */}
+        {captions && (
+          <div style={{
+            position:"absolute",bottom:0,left:0,right:0,
+            backdropFilter:"blur(12px)",background:"rgba(0,0,0,0.65)",
+            borderTop:`1px solid ${DS.borderSub}`,padding:"10px 20px",minHeight:48,
+            display:"flex",alignItems:"center",
+          }}>
+            <span style={{fontSize:13,lineHeight:1.5,color:DS.text,fontFamily:"monospace"}}>
+              {status==="LISTENING"?(transcript||"…"):(response||"…")}
+            </span>
+          </div>
+        )}
+        {/* Listening wave */}
+        {!fieldMode && status==="LISTENING" && (
+          <div style={{position:"absolute",bottom:28,left:"50%",transform:"translateX(-50%)",display:"flex",gap:3,alignItems:"flex-end"}}>
+            {[16,9,24,12,20,7,18,10,22,9,16].map((h,i)=>(
+              <div key={i} style={{width:3,height:h,background:"rgba(0,255,153,0.6)",borderRadius:2,
+                animation:`n-wave 0.65s ease-in-out ${i*0.06}s infinite`}}/>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* ── Docked orb — assistant anchor while content fills center ── */}
+      {activated && contentActive && (
+        <div style={{
+          position:"fixed", right:20,
+          // Float above the dock pill (dock is ~52px tall + 10px padding = 62px from bottom)
+          bottom: 72,
+          width: showMap ? 62 : 72,
+          height: showMap ? 62 : 72,
+          borderRadius:"50%",
+          background: showMap
+            ? `radial-gradient(circle at 40% 35%, rgba(0,255,136,0.14), transparent 70%)`
+            : `radial-gradient(circle at 40% 35%, ${color}18, transparent 70%)`,
+          border: showMap
+            ? "1px solid rgba(0,255,136,0.32)"
+            : `1px solid ${color}28`,
+          boxShadow: showMap
+            ? "0 0 28px rgba(0,255,136,0.18), inset 0 0 18px rgba(0,255,136,0.08)"
+            : `0 0 24px ${color}22, inset 0 0 16px ${color}0a`,
+          zIndex:40, cursor:"pointer",
+          display:"flex", alignItems:"center", justifyContent:"center",
+          flexDirection:"column", gap:2,
+          animation:"n-pulse 3s ease-in-out infinite",
+          transition:"all 0.3s ease",
+        }} onClick={() => {
+          resetMode();
+          setFieldMode(false);
+          setShowMap(false);
+          setShowBoard(false);
+        }}>
+          <span style={{fontSize: showMap ? 18 : 22, opacity:0.55}}>⬡</span>
+          {showMap && (
+            <span style={{
+              fontSize:5, letterSpacing:"0.18em",
+              color:"rgba(0,255,136,0.45)",
+              fontFamily:"monospace",
+            }}>CLOSE</span>
+          )}
+        </div>
+      )}
+
+      {/* ── CENTER STAGE: content panels ── */}
+
+      {/* Workspace (build mode) */}
+      {showWorkspace && (
+        <div style={{
+          position:"fixed", top:40,
+          left:showSidebars?SID:0, right:0, bottom:54,
+          zIndex:15, animation:"n-center-in 0.3s ease-out",
+        }}>
+          <WorkspacePanel rawContent={rawContent} taskName={taskName}
+            streaming={streaming} onClose={resetMode}/>
+        </div>
+      )}
+
+      {/* Infinite board (teach mode) */}
+      {showTeachBoard && !showWorkspace && (
+        <div style={{
+          position:"fixed", top:40,
+          left:showSidebars?SID:0, right:0, bottom:54,
+          zIndex:15, animation:"n-center-in 0.3s ease-out",
+        }}>
+          <InfiniteBoard onClose={resetMode}/>
+        </div>
+      )}
+
+      {/* Map view — full-viewport satellite takeover */}
+      {showMap && (
+        <div style={{
+          position:"fixed", inset:0,
+          zIndex:25,   // above sidebars(20), below dock(80) and header(100)
+          animation:"n-center-in 0.38s ease-out",
+        }}>
+          <MapView query={mapQuery} />
+        </div>
+      )}
+
+      {/* Standalone infinite board */}
+      {showBoard && !showTeachBoard && (
+        <div style={{position:"fixed",inset:0,zIndex:75}}>
+          <InfiniteBoard onClose={() => setShowBoard(false)}/>
+        </div>
+      )}
+
+      {/* 3D mind map */}
+      {showMindMap && (
+        <MindMap researchNodes={research.results?.nodes||[]}
+          onClose={() => setShowMindMap(false)}/>
+      )}
+
+      {/* Schedule panel */}
+      {showSchedule && (
+        <SchedulePanel blocks={schedule.blocks} conflicts={schedule.conflicts}
+          onClose={() => setShowSchedule(false)}
+          onAdd={schedule.addBlock} onRemove={schedule.removeBlock}/>
+      )}
+
+      {/* Research monitor */}
+      {showResearch && (
+        <ResearchMonitor status={research.status} results={research.results}
+          onStart={research.start} onCancel={research.cancel}
+          onClose={() => setShowResearch(false)}/>
+      )}
+
+      {/* News scroll */}
+      {showNews && <NewsScroll onClose={() => setShowNews(false)}/>}
+
+      {/* ── Bottom Dock ── */}
+      {activated && !offline && (
+        <BottomDock
+          status={status}
+          onToggleVoice={toggleVoice}
+          onInterrupt={interrupt}
+          fieldMode={fieldMode}       onToggleField={() => setFieldMode(f => !f)}
+          captions={captions}         onToggleCaptions={() => setCaptions(c => !c)}
+          showSchedule={showSchedule} onToggleSchedule={() => setShowSchedule(s => !s)}
+          showMindMap={showMindMap}   onToggleMindMap={() => setShowMindMap(m => !m)}
+          showResearch={showResearch} onToggleResearch={() => setShowResearch(r => !r)}
+          showNews={showNews}         onToggleNews={() => setShowNews(n => !n)}
+          showBoard={showBoard}       onToggleBoard={() => setShowBoard(b => !b)}
+          showSidebars={showSidebars} onToggleSidebars={() => setShowSidebars(s => !s)}
+          showMap={showMap}           onToggleMap={() => { setShowMap(m => !m); if (!showMap) setMapQuery("London"); }}
+          inputVal={inputVal}
+          onInputChange={setInputVal}
+          onSubmit={() => !busy && sendMessage(inputVal)}
+        />
+      )}
+
+      {/* ── Offline ── */}
+      {offline && (
+        <div style={{
+          position:"fixed",inset:0,zIndex:300,background:"#03030c",
+          display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:16,
+        }}>
+          <div style={{width:52,height:52,borderRadius:"50%",
+            border:"1px solid rgba(239,68,68,0.2)",
+            display:"flex",alignItems:"center",justifyContent:"center",
+            fontSize:20,color:"rgba(239,68,68,0.4)"}}>◌</div>
+          <div style={{fontFamily:"'Orbitron',monospace",fontWeight:900,
+            fontSize:11,letterSpacing:"0.4em",color:"rgba(239,68,68,0.4)"}}>
+            NEXT OFFLINE
+          </div>
+          <div style={{fontSize:7,letterSpacing:"0.18em",color:"rgba(255,255,255,0.1)"}}>
+            ALL SYSTEMS TERMINATED · TYPE NEXT TO RESTART
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

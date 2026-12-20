@@ -1,0 +1,368 @@
+/**
+ * MapView — Full-viewport satellite HUD
+ * Engine  : MapLibre GL JS
+ * Imagery : ESRI World Imagery (free raster, no key)
+ * Vectors : OpenFreeMap bright style (free, no key) — roads / labels
+ * Geocoder: Nominatim (free OSM geocoding)
+ */
+import { useEffect, useRef, useState } from "react";
+import maplibregl from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+
+const OFM_STYLE = "https://tiles.openfreemap.org/styles/bright";
+const ESRI_SAT  = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+
+// ── Nominatim geocoder ────────────────────────────────────────────────────
+async function geocode(query) {
+  const qs = new URLSearchParams({ q: query, format: "json", limit: "1" });
+  const r  = await fetch(`https://nominatim.openstreetmap.org/search?${qs}`, {
+    headers: { "Accept-Language": "en-US,en" },
+  });
+  const d = await r.json();
+  if (!d.length) throw new Error("Location not found");
+  return {
+    lng:  parseFloat(d[0].lon),
+    lat:  parseFloat(d[0].lat),
+    name: d[0].display_name.split(",")[0].trim().toUpperCase(),
+  };
+}
+
+// ── Neon theme — applied once after OFM style finishes loading ─────────────
+function applyNeonTheme(map) {
+  map.getStyle().layers.forEach(layer => {
+    const { id, type } = layer;
+    const lid    = id.toLowerCase();
+    const layout = layer.layout || {};
+    const hasText = !!layout["text-field"];
+
+    switch (type) {
+      case "background":
+        try { map.setPaintProperty(id, "background-opacity", 0); } catch {}
+        break;
+
+      case "fill":
+      case "fill-extrusion":
+        if (/water|ocean|lake|sea/.test(lid)) {
+          try { map.setPaintProperty(id, "fill-color",   "#020c18"); } catch {}
+          try { map.setPaintProperty(id, "fill-opacity", 0.85);      } catch {}
+        } else {
+          // Hide all land — satellite shows through
+          try { map.setPaintProperty(id, "fill-opacity", 0); } catch {}
+          try { map.setLayoutProperty(id, "visibility", "none"); } catch {}
+        }
+        break;
+
+      case "line": {
+        let color, opacity;
+        if      (/motorway|trunk/.test(lid))                              { color = "#00ffcc"; opacity = 0.92; }
+        else if (/primary/.test(lid))                                     { color = "#00e5ff"; opacity = 0.85; }
+        else if (/secondary/.test(lid))                                   { color = "#00b4d8"; opacity = 0.75; }
+        else if (/tertiary/.test(lid))                                    { color = "#0096c7"; opacity = 0.65; }
+        else if (/service|residential|minor|street|road|path/.test(lid)) { color = "#004d61"; opacity = 0.50; }
+        else if (/rail|transit/.test(lid))                                { color = "#7b2d8b"; opacity = 0.45; }
+        else { try { map.setLayoutProperty(id, "visibility", "none"); } catch {} break; }
+        try { map.setPaintProperty(id, "line-color",   color);   } catch {}
+        try { map.setPaintProperty(id, "line-opacity", opacity); } catch {}
+        break;
+      }
+
+      case "symbol":
+        if (hasText) {
+          try { map.setPaintProperty(id, "text-color",      "#00ff88");            } catch {}
+          try { map.setPaintProperty(id, "text-halo-color", "rgba(0,10,5,0.95)"); } catch {}
+          try { map.setPaintProperty(id, "text-halo-width", 2);                    } catch {}
+          try { map.setPaintProperty(id, "text-halo-blur",  0.5);                 } catch {}
+        } else {
+          try { map.setLayoutProperty(id, "visibility", "none"); } catch {}
+        }
+        // Icons always hidden
+        try { map.setPaintProperty(id, "icon-opacity", 0); } catch {}
+        break;
+
+      default:
+        break;
+    }
+  });
+}
+
+// ── Tactical reticle marker ────────────────────────────────────────────────
+function makeReticle() {
+  const el = document.createElement("div");
+  el.style.cssText = "position:relative;width:0;height:0;pointer-events:none;";
+  el.innerHTML = `
+    <div class="r-outer"></div>
+    <div class="r-spin"></div>
+    <div class="r-mid"></div>
+    <div class="r-ch-h"></div>
+    <div class="r-ch-v"></div>
+    <div class="r-dot"></div>`;
+  return el;
+}
+
+export default function MapView({ query = "New York" }) {
+  const containerRef = useRef(null);
+  const mapRef       = useRef(null);
+  const markerRef    = useRef(null);
+  const [loaded,   setLoaded]   = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [coords,   setCoords]   = useState(null);
+  const [label,    setLabel]    = useState("—");
+
+  // ── Init map once ─────────────────────────────────────────────────────────
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+
+    const map = new maplibregl.Map({
+      container:          containerRef.current,
+      style:              OFM_STYLE,
+      center:             [0, 20],
+      zoom:               2,
+      minZoom:            1,
+      maxZoom:            19,
+      attributionControl: false,
+      pitchWithRotate:    false,
+    });
+
+    map.on("load", () => {
+      // Suppress logo / attribution
+      containerRef.current
+        ?.querySelectorAll(".maplibregl-ctrl-logo,.maplibregl-ctrl-attrib")
+        .forEach(el => (el.style.display = "none"));
+
+      // Inject ESRI satellite as the absolute bottom layer
+      map.addSource("_esri", {
+        type:     "raster",
+        tiles:    [ESRI_SAT],
+        tileSize: 256,
+        maxzoom:  19,
+      });
+      map.addLayer({
+        id:     "_satellite",
+        type:   "raster",
+        source: "_esri",
+        paint:  {
+          "raster-opacity":        1,
+          "raster-brightness-max": 0.62,
+          "raster-saturation":    -0.28,
+          "raster-contrast":       0.12,
+        },
+      }, map.getStyle().layers[0]?.id);
+
+      applyNeonTheme(map);
+      setLoaded(true);
+    });
+
+    mapRef.current = map;
+    return () => { map.remove(); mapRef.current = null; };
+  }, []);
+
+  // ── Geocode + fly whenever query changes ──────────────────────────────────
+  useEffect(() => {
+    if (!query || !loaded || !mapRef.current) return;
+    let dead = false;
+    const map = mapRef.current;
+
+    setLocating(true);
+    setLabel(query.toUpperCase().slice(0, 32));
+
+    geocode(query)
+      .then(({ lng, lat, name }) => {
+        if (dead) return;
+        setCoords({ lng, lat });
+        setLabel(name.slice(0, 32));
+
+        markerRef.current?.remove();
+        markerRef.current = new maplibregl.Marker({ element: makeReticle(), anchor: "center" })
+          .setLngLat([lng, lat])
+          .addTo(map);
+
+        map.flyTo({
+          center:   [lng, lat],
+          zoom:     12,
+          duration: 1900,
+          easing:   t => t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t,
+        });
+        setLocating(false);
+      })
+      .catch(() => { if (!dead) setLocating(false); });
+
+    return () => { dead = true; };
+  }, [query, loaded]);
+
+  return (
+    <div style={{ width: "100%", height: "100%", position: "relative", background: "#040410" }}>
+
+      {/* ── Global CSS ── */}
+      <style>{`
+        /* Suppress ALL maplibre chrome */
+        .maplibregl-ctrl-logo,
+        .maplibregl-ctrl-attrib,
+        .maplibregl-ctrl-top-left,
+        .maplibregl-ctrl-top-right,
+        .maplibregl-ctrl-bottom-left,
+        .maplibregl-ctrl-bottom-right { display: none !important; }
+
+        /* Reticle marker */
+        .r-outer, .r-spin, .r-mid, .r-ch-h, .r-ch-v, .r-dot {
+          position: absolute; top: 0; left: 0; transform: translate(-50%, -50%);
+        }
+        .r-outer {
+          width: 58px; height: 58px; border-radius: 50%;
+          border: 1px solid rgba(0,255,136,0.40);
+          box-shadow: 0 0 18px rgba(0,255,136,0.12), inset 0 0 12px rgba(0,255,136,0.06);
+          animation: rPulse 2.6s ease-in-out infinite;
+        }
+        .r-spin {
+          width: 40px; height: 40px; border-radius: 50%;
+          border: 1px dashed rgba(0,255,136,0.22);
+          animation: rSpin 9s linear infinite;
+        }
+        .r-mid {
+          width: 22px; height: 22px; border-radius: 50%;
+          border: 1.5px solid rgba(0,255,136,0.70);
+        }
+        .r-ch-h { width: 72px; height: 1px; background: linear-gradient(90deg, transparent, rgba(0,255,136,0.30), rgba(0,255,136,0.50), rgba(0,255,136,0.30), transparent); }
+        .r-ch-v { width: 1px;  height: 72px; background: linear-gradient(180deg, transparent, rgba(0,255,136,0.30), rgba(0,255,136,0.50), rgba(0,255,136,0.30), transparent); }
+        .r-dot  {
+          width: 6px; height: 6px; border-radius: 50%;
+          background: #00ff88;
+          box-shadow: 0 0 8px #00ff88, 0 0 20px rgba(0,255,136,0.45);
+        }
+        @keyframes rPulse { 0%,100%{transform:translate(-50%,-50%) scale(1);opacity:0.75} 50%{transform:translate(-50%,-50%) scale(1.5);opacity:0.20} }
+        @keyframes rSpin  { from{transform:translate(-50%,-50%) rotate(0deg)} to{transform:translate(-50%,-50%) rotate(360deg)} }
+        @keyframes satScan { 0%{top:-1px} 100%{top:100%} }
+      `}</style>
+
+      {/* ── Map canvas — cinematic filter ── */}
+      <div ref={containerRef} style={{
+        position: "absolute", inset: 0,
+        filter: "contrast(1.14) brightness(0.91)",
+      }} />
+
+      {/* Edge vignette — tactical frame feel */}
+      <div style={{
+        position: "absolute", inset: 0, pointerEvents: "none", zIndex: 2,
+        background: "radial-gradient(ellipse 85% 80% at 50% 50%, transparent 55%, rgba(4,4,16,0.70) 100%)",
+      }} />
+
+      {/* Subtle dot-grid overlay */}
+      <div style={{
+        position: "absolute", inset: 0, pointerEvents: "none", zIndex: 2,
+        backgroundImage: "radial-gradient(rgba(0,255,136,0.045) 1px, transparent 1px)",
+        backgroundSize: "44px 44px",
+        mixBlendMode: "screen",
+      }} />
+
+      {/* Scan line */}
+      <div style={{ position:"absolute", inset:0, overflow:"hidden", pointerEvents:"none", zIndex:3 }}>
+        <div style={{
+          position: "absolute", left: 0, right: 0, height: 1,
+          background: "linear-gradient(90deg,transparent,rgba(0,255,136,0.10),rgba(0,255,136,0.22),rgba(0,255,136,0.10),transparent)",
+          animation: "satScan 8s linear infinite",
+        }} />
+      </div>
+
+      {/* Corner brackets */}
+      {[
+        { top:0,    left:0,   borderTop:"1px solid rgba(0,255,136,0.28)", borderLeft:"1px solid rgba(0,255,136,0.28)"   },
+        { top:0,    right:0,  borderTop:"1px solid rgba(0,255,136,0.28)", borderRight:"1px solid rgba(0,255,136,0.28)"  },
+        { bottom:0, left:0,   borderBottom:"1px solid rgba(0,255,136,0.28)", borderLeft:"1px solid rgba(0,255,136,0.28)"   },
+        { bottom:0, right:0,  borderBottom:"1px solid rgba(0,255,136,0.28)", borderRight:"1px solid rgba(0,255,136,0.28)"  },
+      ].map((s, i) => (
+        <div key={i} style={{
+          position:"absolute", ...s,
+          width: 30, height: 30,
+          pointerEvents: "none", zIndex: 4,
+        }} />
+      ))}
+
+      {/* Location label — top-left, sits under the main NEXT header */}
+      <div style={{
+        position: "absolute", top: 50, left: 18,
+        display: "flex", alignItems: "center", gap: 8,
+        pointerEvents: "none", zIndex: 5,
+      }}>
+        <div style={{
+          width: 5, height: 5, borderRadius: "50%", flexShrink: 0,
+          background: locating ? "#ffaa00" : "#00ff88",
+          boxShadow: `0 0 8px ${locating ? "#ffaa00" : "#00ff88"}`,
+          animation: locating ? "n-pulse 0.55s ease-in-out infinite" : "n-pulse 3s ease-in-out infinite",
+        }} />
+        <span style={{
+          fontFamily: "'Share Tech Mono', monospace",
+          fontSize: 8, letterSpacing: "0.22em",
+          color: locating ? "rgba(255,170,0,0.75)" : "rgba(0,255,136,0.65)",
+        }}>
+          {locating ? `ACQUIRING · ${label}` : `◈ SAT · ${label}`}
+        </span>
+      </div>
+
+      {/* Coordinate readout — bottom-left */}
+      {coords && !locating && (
+        <div style={{
+          position: "absolute", bottom: 70, left: 18,
+          fontFamily: "'Share Tech Mono', monospace",
+          pointerEvents: "none", zIndex: 5,
+          lineHeight: 1.7,
+        }}>
+          <div style={{ fontSize: 6, letterSpacing: "0.2em", color: "rgba(0,255,136,0.30)", marginBottom: 1 }}>
+            COORDINATES
+          </div>
+          <div style={{ fontSize: 9, letterSpacing: "0.11em", color: "rgba(0,255,136,0.58)" }}>
+            {Math.abs(coords.lat).toFixed(5)}° {coords.lat >= 0 ? "N" : "S"}
+          </div>
+          <div style={{ fontSize: 9, letterSpacing: "0.11em", color: "rgba(0,255,136,0.58)" }}>
+            {Math.abs(coords.lng).toFixed(5)}° {coords.lng >= 0 ? "E" : "W"}
+          </div>
+        </div>
+      )}
+
+      {/* Acquiring overlay */}
+      {locating && (
+        <div style={{
+          position: "absolute", inset: 0, zIndex: 8,
+          background: "rgba(4,4,16,0.55)",
+          display: "flex", alignItems: "center", justifyContent: "center",
+          flexDirection: "column", gap: 12, pointerEvents: "none",
+          animation: "n-fadein 0.3s ease-out",
+        }}>
+          <div style={{ fontSize: 8, letterSpacing: "0.26em", color: "rgba(0,255,136,0.5)", fontFamily: "monospace" }}>
+            ACQUIRING TARGET
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
+            {[0, 1, 2].map(i => (
+              <div key={i} style={{
+                width: 5, height: 5, borderRadius: "50%",
+                background: "#00ff88",
+                animation: `n-pulse 0.8s ${i * 0.15}s infinite`,
+              }} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Init overlay */}
+      {!loaded && (
+        <div style={{
+          position: "absolute", inset: 0, zIndex: 9,
+          background: "#040410",
+          display: "flex", alignItems: "center", justifyContent: "center",
+          flexDirection: "column", gap: 12, pointerEvents: "none",
+        }}>
+          <div style={{ fontSize: 8, letterSpacing: "0.26em", color: "rgba(0,255,136,0.4)", fontFamily: "monospace" }}>
+            LOADING MAP ENGINE
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
+            {[0, 1, 2].map(i => (
+              <div key={i} style={{
+                width: 5, height: 5, borderRadius: "50%",
+                background: "#00ff88",
+                animation: `n-pulse 0.8s ${i * 0.18}s infinite`,
+              }} />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

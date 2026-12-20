@@ -1,0 +1,6 @@
+{
+  "model": "claude-opus-5",
+  "server_web_tools": true,
+  "callsign": "Next",
+  "assistant_name": "NEXT"
+}

@@ -1,0 +1,18 @@
+{
+  "name": "NEXT AI Assistant",
+  "short_name": "NEXT",
+  "description": "NEXT — desktop AI assistant chat interface",
+  "start_url": "/",
+  "display": "browser",
+  "orientation": "any",
+  "background_color": "#0a0a0f",
+  "theme_color": "#0a0a0f",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

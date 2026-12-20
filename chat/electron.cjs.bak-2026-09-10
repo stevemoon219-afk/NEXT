@@ -1,0 +1,55 @@
+'use strict';
+/**
+ * NEXT Chat — Electron main process
+ *
+ * In production: loads http://localhost:8000 (FastAPI serves the built frontend).
+ * In dev:        loads http://localhost:5175 (Vite dev server; backend proxied).
+ *
+ * The backend must already be running before Electron launches.
+ * Use `npm run electron:dev` which waits for Vite via wait-on.
+ */
+
+const { app, BrowserWindow, shell, nativeTheme } = require('electron');
+const path = require('path');
+
+const IS_DEV  = process.env.NODE_ENV === 'development';
+const BACKEND = IS_DEV ? 'http://localhost:5175' : 'http://localhost:8000';
+
+nativeTheme.themeSource = 'dark';
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width:           900,
+    height:          780,
+    minWidth:        380,
+    minHeight:       580,
+    titleBarStyle:   'hiddenInset',   // macOS: compact traffic lights
+    backgroundColor: '#0a0a0f',
+    webPreferences: {
+      nodeIntegration:  false,
+      contextIsolation: true,
+      // No preload needed — the app talks to its own FastAPI backend over HTTP
+    },
+  });
+
+  // Open external links in the system browser, not inside the app
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (!url.startsWith('http://localhost')) {
+      shell.openExternal(url);
+      return { action: 'deny' };
+    }
+    return { action: 'allow' };
+  });
+
+  win.loadURL(BACKEND);
+}
+
+app.whenReady().then(createWindow);
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+
+app.on('activate', () => {
+  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+});

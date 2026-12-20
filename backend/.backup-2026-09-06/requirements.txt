@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+anthropic
+python-dotenv
+sqlalchemy
+requests
+aiofiles
+python-multipart
+openai-whisper
+# Optional — barcode/QR decode:
+# pyzbar
+# Pillow
