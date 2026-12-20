@@ -172,6 +172,8 @@ export function useChat({ onSpeak } = {}) {
         },
         () => {
           setStreaming(false);
+          if (!full.trim()) full = 'I got an empty reply back, sir. Please try that again.';
+          setMessages(prev => prev.map(m => m.id === aId ? { ...m, content: full } : m));
 
           if (full.startsWith('CONFIRM:')) {
             // Replace the placeholder with a confirm card
@@ -203,6 +205,7 @@ export function useChat({ onSpeak } = {}) {
           thinking += chunk;
           setMessages(prev => prev.map(m => m.id === aId ? { ...m, thinking } : m));
         },
+        attachments.map(a => a.b64).filter(Boolean),
       );
     } catch (err) {
       setStreaming(false);
