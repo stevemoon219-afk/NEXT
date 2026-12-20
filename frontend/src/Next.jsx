@@ -478,7 +478,7 @@ export default function Next() {
       if (!isGreeting) { convRef.current = msgs.slice(0, -1); setLog([...convRef.current]); }
       setTranscript(""); setResponse(reply || ""); setThought("");
       if (intent !== "normal") resetMode();
-      if (command === "stealth") stealthRef.current = value;
+      if (command === "stealth") { stealthRef.current = value; window.nextDesktop?.setStealth?.(value); }
       if (command === "hud") (value ? window.nextDesktop?.openHud : window.nextDesktop?.closeHud)?.();
       if (reply) { setStatus("SPEAKING"); speak(reply); }
       else { stopSpeak(); setStatus("STANDBY"); }

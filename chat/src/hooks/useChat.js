@@ -170,8 +170,18 @@ export function useChat({ onSpeak } = {}) {
             prev.map(m => m.id === aId ? { ...m, content: full } : m)
           );
         },
-        () => {
+        ev => {
           setStreaming(false);
+          if (ev?.command) {   // handled by the backend, not part of the conversation
+            setMessages(prev => {
+              const at   = prev.findIndex(m => m.id === aId);
+              const next = prev.filter((m, i) => i !== at && !(i === at - 1 && m.role === 'user'));
+              persistMessages(next, sid);
+              return next;
+            });
+            if (ev.reply) onSpeak?.(ev.reply);
+            return;
+          }
           if (!full.trim()) full = 'I got an empty reply back, sir. Please try that again.';
           setMessages(prev => prev.map(m => m.id === aId ? { ...m, content: full } : m));
 

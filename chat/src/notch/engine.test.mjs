@@ -13,6 +13,7 @@ function setup(t, over = {}) {
     onHudMirror: sub('mirror'), onVoiceOwner: sub('owner'),
     getMode: async () => ({ stealth: !!over.stealth, handsFree: false }), getVoiceOwner: async () => ({ owner: over.owner || 'notch' }),
     setFocus: v => log.push(`focus:${v}`), setInteractive() {}, reportActivity: a => log.push(`act:${a.state}`),
+    setStealth: async v => { log.push(`main:${v}`); },
     openHud: () => log.push('hud:open'), closeHud: () => log.push('hud:close'),
   };
   const api = {
@@ -70,6 +71,7 @@ test('commands leave no trace; only stealth off speaks', async t => {
   cmd = { command: 'stealth', value: true };
   await x.e.send('stealth on');
   assert.equal(x.s().stealth, true); assert.equal(x.s().state, 'idle'); assert.deepEqual(x.s().turns, []);
+  assert.ok(x.log.includes('main:true'));   // main must not depend on the backend to hear about it
 });
 test('confirm waits for an answer', async t => {
   const sent = []; let reply = 'CONFIRM: delete notes.txt';

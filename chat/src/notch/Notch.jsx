@@ -29,7 +29,7 @@ const Confirm = ({ engine }) => (
 );
 
 function Card({ engine, s, view }) {
-  const text = s.notice || (view.mirrored ? s.mirror.response || s.mirror.transcript : s.answer || s.caption);
+  const text = view.mirrored ? s.mirror.response || s.mirror.transcript : s.answer || (s.notice ? '' : s.caption);
   const busy = view.state !== 'idle';
   return (
     <div className="card">
@@ -41,7 +41,8 @@ function Card({ engine, s, view }) {
             <button className="icon" title="Stop" onClick={e => { e.stopPropagation(); engine.interrupt(); }}><Icon d={STOP} /></button>}
         </div>
       )}
-      {text && <div className={`say ${s.notice ? 'notice' : ''}`}>{tidy(text)}</div>}
+      {text && <div className="say">{tidy(text)}</div>}
+      {s.notice && <div className="say notice">{s.notice}</div>}
       {s.confirm && !busy && <Confirm engine={engine} />}
     </div>
   );

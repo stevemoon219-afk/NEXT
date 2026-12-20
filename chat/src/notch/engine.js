@@ -134,7 +134,8 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
       const { command, value } = done.command;
       dropTurn();
       set({ caption: '', answer: done.reply || '' });
-      if (command === 'stealth') setStealth(value);     // main follows with mode:changed
+      // Tell main too: right after a backend restart its sync may still be backing off.
+      if (command === 'stealth') { bridge.setStealth(value); setStealth(value); }
       if (command === 'hud') value ? bridge.openHud() : bridge.closeHud();
       if (signal.aborted) return;                       // turning stealth on ended this exchange
       await say(done.reply, signal);

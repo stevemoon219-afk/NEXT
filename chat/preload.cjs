@@ -18,6 +18,7 @@ const send = channel => payload => ipcRenderer.send(channel, payload);
 
 const shared = {
   getMode:       () => ipcRenderer.invoke('mode:get'),
+  setStealth:    v => ipcRenderer.invoke('mode:set', { stealth: v }),
   onMode:        on('mode:changed'),
   getVoiceOwner: () => ipcRenderer.invoke('voice:owner-get'),
   onVoiceOwner:  on('voice:owner'),
@@ -41,7 +42,6 @@ contextBridge.exposeInMainWorld('nextDesktop', {
 
 contextBridge.exposeInMainWorld('nextNotch', {
   ...shared,
-  setStealth:     v => ipcRenderer.invoke('mode:set', { stealth: v }),
   onSettings:     on('settings:changed'),
   getGeometry:    () => ipcRenderer.invoke('notch:geometry-get'),
   onGeometry:     on('notch:geometry'),

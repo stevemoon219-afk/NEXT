@@ -39,7 +39,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .label { color: var(--accent); font-size: 12px; font-weight: 600; transition: color .3s }
 .wave { flex: 1; min-width: 0; height: 30px }
 .say { max-height: 190px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty }
-.row + .say { margin-top: 6px }
+.row + .say, .say + .notice { margin-top: 6px }
 .notice { color: #ff9a9a }
 .confirm { display: flex; gap: 8px; margin-top: 10px; cursor: default }
 .pill { padding: 6px 14px; border-radius: 99px; background: #1d1f25; font-weight: 500 }
