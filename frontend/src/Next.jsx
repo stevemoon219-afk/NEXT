@@ -16,6 +16,7 @@ import { T, FONT_UI, FONT_MONO, FONT_HEAD, accentFor, hexRgb, rgba } from "./the
 import SchedulePanel   from "./components/SchedulePanel";
 import VaultGraph      from "./components/VaultGraph";
 import InfiniteBoard   from "./components/InfiniteBoard";
+import WhiteboardPanel from "./components/WhiteboardPanel";
 import ResearchMonitor from "./components/ResearchMonitor";
 import NewsScroll      from "./components/NewsScroll";
 import MapView         from "./components/MapView";
@@ -118,6 +119,7 @@ export default function Next() {
   const [showSchedule,  setShowSchedule]  = useState(false);
   const [showMindMap,   setShowMindMap]   = useState(false);
   const [showBoard,     setShowBoard]     = useState(false);
+  const [teachCanvas,   setTeachCanvas]   = useState(false);   // Teach mode: free-drawing canvas over the lesson
   const [showResearch,  setShowResearch]  = useState(false);
   const [showNews,      setShowNews]      = useState(false);
   const [showSidebars,  setShowSidebars]  = useState(true);
@@ -498,6 +500,7 @@ export default function Next() {
 
     if (intent !== "normal") {
       // Streaming mode — open workspace/whiteboard panel
+      setTeachCanvas(false);
       startMode(intent, text);
       const announcement = PANEL_ANNOUNCE[intent] || "Processing, sir.";
       setResponse(announcement);
@@ -1038,7 +1041,9 @@ export default function Next() {
       )}
       {showTeachBoard && !showWorkspace && (
         <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:NAV, zIndex:15, animation:"n-center-in 0.3s ease-out" }}>
-          <InfiniteBoard onClose={resetMode}/>
+          <WhiteboardPanel rawContent={rawContent} taskName={taskName} streaming={streaming} onClose={resetMode}
+            onSwitchCanvas={() => setTeachCanvas(true)}/>
+          {teachCanvas && <InfiniteBoard onClose={() => setTeachCanvas(false)}/>}
         </div>
       )}
       {showMap && (
