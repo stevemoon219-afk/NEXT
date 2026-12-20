@@ -24,6 +24,7 @@ import scheduler as sched
 import research_agent as ra
 import news_pipeline as news
 import vault
+import commands
 
 load_dotenv()
 
@@ -40,7 +41,7 @@ CORS_ORIGINS  = ["*"] if _raw_origins.strip() == "*" else [o.strip() for o in _r
 _AUTH_TOKEN  = os.getenv("NEXT_AUTH_TOKEN", "")
 _AUTH_PATHS  = ("/tts", "/config", "/modes", "/vault",
     "/chat", "/stt", "/upload", "/memory",
-    "/schedule", "/news", "/research", "/screenshot", "/shutdown",
+    "/schedule", "/news", "/research", "/screenshot", "/shutdown", "/api",
 )
 
 class _AuthMiddleware(BaseHTTPMiddleware):
@@ -63,6 +64,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(_AuthMiddleware)
+app.include_router(commands.router)      # /api/mode
 
 db = MemoryDB()
 
@@ -129,6 +131,8 @@ def _history() -> list[dict]:
 @app.post("/chat")
 async def chat(req: ChatReq):
     """Non-streaming, tool-capable. Same shape as before: reply / tools / media."""
+    if (done := commands.handle(req.message)):
+        return done                      # instant command: no LLM, nothing saved
     result = await agent.complete(req.message, req.all_screens(), _history(), req.intent)
     if result.get("reply"):
         db.save(req.message, result["reply"])
@@ -138,9 +142,14 @@ async def chat(req: ChatReq):
 @app.post("/chat/stream")
 async def chat_stream(req: ChatReq):
     """SSE stream. Events: text | tool | media | done | error."""
-    history = _history()
+    command = commands.handle(req.message)   # instant command: no LLM, nothing saved
+    history = [] if command else _history()
 
     async def generate():
+        if command:
+            for ev in commands.sse_events(command):
+                yield f"data: {json.dumps(ev)}\n\n"
+            return
         reply = ""
         try:
             async for ev in agent.run(req.message, req.all_screens(), history, req.intent):
