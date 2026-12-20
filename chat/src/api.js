@@ -81,14 +81,13 @@ export async function streamChat(message, onChunk, onDone, intent = 'normal', sc
     buf = lines.pop() ?? '';
     for (const line of lines) {
       if (!line.startsWith('data: ')) continue;
-      try {
-        const ev = JSON.parse(line.slice(6));
-        if (ev.type === 'text')  onChunk(ev.text);
-        if (ev.type === 'tool')  onTool?.(ev);
-        if (ev.type === 'thinking') onThinking?.(ev.text);
-        if (ev.type === 'done')  { onDone(ev); return; }
-        if (ev.type === 'error') throw new Error(ev.error);
-      } catch {/* malformed chunk — skip */}
+      let ev;
+      try { ev = JSON.parse(line.slice(6)); } catch { continue; } // malformed chunk — skip
+      if (ev.type === 'text')  onChunk(ev.text);
+      if (ev.type === 'tool')  onTool?.(ev);
+      if (ev.type === 'thinking') onThinking?.(ev.text);
+      if (ev.type === 'done')  { onDone(ev); return; }
+      if (ev.type === 'error') throw new Error(ev.error || 'stream error');
     }
   }
   onDone();

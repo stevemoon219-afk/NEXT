@@ -2,25 +2,26 @@
 /**
  * NEXT — Electron main process
  *
- * Two window kinds:
- *   Panel — a small frameless, resizable, always-on-top-by-default widget that
- *           lives behind a menu-bar tray icon. This is the primary way to run NEXT:
- *           no Dock icon, summon/dismiss from anywhere with a global hotkey or a
- *           click on the menu-bar glyph. Size and position are remembered.
- *   Full  — the original full-size window (native traffic lights), reachable from
- *           the tray menu for when you want the whole HUD, not just the widget.
+ * Windows:
+ *   Island — sits at the MacBook notch; talk or type to NEXT from anywhere (electron/notch).
+ *   Panel  — the desktop HUD. Opens only when asked for: "Open NEXT" in the menu-bar menu,
+ *            the global hotkey, or the typed/spoken command. Never at launch or on a tray click.
+ *   Full   — the original full-size window, reachable from the tray menu.
  *
- * In production: loads http://localhost:8000 (FastAPI serves the built frontend).
- * In dev:        loads http://localhost:5175 (Vite dev server; backend proxied).
- * The backend must already be running before Electron launches.
+ * Menu-bar icon, stealth mode and global shortcuts live in electron/stealth.
+ * The HUD loads from http://localhost:8000 (FastAPI); the island ships inside the app, so it
+ * still appears when the backend is down. Contract: docs/notch-stealth-contract.md
  */
 
-const { app, BrowserWindow, Tray, Menu, screen, shell, nativeTheme, nativeImage, ipcMain, globalShortcut } = require('electron');
+const { app, BrowserWindow, screen, shell, nativeTheme, ipcMain, globalShortcut } = require('electron');
 const path = require('path');
 const fs   = require('fs');
+const { createNotch }   = require('./electron/notch/index.cjs');
+const { createStealth } = require('./electron/stealth/index.cjs');
 
 const IS_DEV     = process.env.NODE_ENV === 'development';
 const BACKEND    = IS_DEV ? 'http://localhost:5175' : 'http://localhost:8000';
+const HUD_URL    = `${BACKEND}/hud/?widget=1`;
 const HOTKEY     = process.env.NEXT_HOTKEY || 'Command+Shift+N';
 const STATE_FILE = path.join(app.getPath('userData'), 'panel-state.json');
 
@@ -38,7 +39,9 @@ function saveState(patch) {
   return next;
 }
 
-let tray        = null;
+let notch       = null;
+let stealth     = null;
+let quitting    = false;   // lets the panel really close on Quit instead of just hiding
 let panelWin     = null;
 let fullWin      = null;
 let state        = loadState();
@@ -51,7 +54,7 @@ function panelBounds() {
   const { width, height } = state;
   if (state.x != null && state.y != null) return { x: state.x, y: state.y, width, height };
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-  const trayB   = tray ? tray.getBounds() : null;
+  const trayB   = stealth?.tray()?.getBounds();
   const x = trayB ? Math.round(trayB.x + trayB.width / 2 - width / 2) : Math.round(display.workArea.x + display.workArea.width - width - 24);
   const y = display.workArea.y + 8;
   return { x, y, width, height };
@@ -91,10 +94,23 @@ function createPanel() {
   const debouncedPersist = () => { clearTimeout(persistTimer); persistTimer = setTimeout(persist, 400); };
   panelWin.on('resize', debouncedPersist);
   panelWin.on('move', debouncedPersist);
-  panelWin.on('close', e => { e.preventDefault(); hidePanel(); });   // ⌘W etc. — route through the safe hide
+  panelWin.on('close', e => { if (!quitting) { e.preventDefault(); hidePanel(); } });   // ⌘W etc. — route through the safe hide
+
+  panelWin.on('show', onPanelVisibility);
+  panelWin.on('hide', onPanelVisibility);
+  // Backend not up yet (or restarting): keep trying instead of leaving a blank window.
+  panelWin.webContents.on('did-fail-load', (_e, code, _d, _u, isMainFrame) => {
+    if (isMainFrame && code !== -3) setTimeout(() => panelWin?.loadURL(HUD_URL), 3000);
+  });
+
+  // A crashed page can't say it stopped talking: clear the island and reload.
+  panelWin.webContents.on('render-process-gone', () => {
+    mirrorHud(null);
+    if (!quitting) setTimeout(() => panelWin?.loadURL(HUD_URL), 1000);
+  });
 
   // The desktop HUD, not the phone-style chat app — this IS the "pc version".
-  panelWin.loadURL(`${BACKEND}/hud/?widget=1`);
+  panelWin.loadURL(HUD_URL);
   return panelWin;
 }
 
@@ -111,9 +127,19 @@ function hidePanel() {
   if (panelWin.isFullScreen()) {
     panelWin.once('leave-full-screen', () => panelWin?.hide());
     panelWin.setFullScreen(false);
-  } else {
-    panelWin.hide();
+    return;
   }
+  panelWin.hide();
+  if (!notch?.window()?.isFocused()) yieldFocus();
+}
+// With no window left to type in, macOS still keeps us frontmost and keystrokes go nowhere.
+// Hiding the app hands focus back to the previous one; show() then restores the island
+// without activating us.
+let appActive = false;
+app.on('did-become-active', () => { appActive = true; });
+app.on('did-resign-active', () => { appActive = false; });
+function yieldFocus() {
+  if (appActive && !isPanelShown() && !fullWin?.isVisible()) { app.hide(); app.show(); }
 }
 // isVisible() stays true for a minimized window even though nothing is on screen — treat
 // "minimized" the same as "hidden" so the tray/hotkey toggle always does the visible thing.
@@ -139,19 +165,43 @@ function createFullWindow() {
   return fullWin;
 }
 
-// ── Tray ───────────────────────────────────────────────────────────────────
+// ── Stealth, island and HUD working together ──────────────────────────────
 
-function trayIconPath() {
-  // Packaged app: resources/build/iconTemplate.png ; dev: ./build/iconTemplate.png
-  const packaged = path.join(process.resourcesPath || '', 'build', 'iconTemplate.png');
-  return app.isPackaged && fs.existsSync(packaged) ? packaged : path.join(__dirname, 'build', 'iconTemplate.png');
+function broadcast(channel, payload) {
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel, payload);
+}
+function toPanel(channel, payload) { if (panelWin) panelWin.webContents.send(channel, payload); }
+
+// Only one window may hold the microphone.
+let voiceOwner = 'notch';
+function updateVoiceOwner() {
+  const owner = isPanelShown() && !notch?.isActive() ? 'hud' : 'notch';
+  if (owner === voiceOwner) return;
+  voiceOwner = owner;
+  broadcast('voice:owner', { owner });
+}
+function onPanelVisibility() {
+  toPanel('hud:visibility', { visible: isPanelShown() });
+  updateVoiceOwner();
 }
 
-function buildTrayMenu() {
-  return Menu.buildFromTemplate([
-    { label: 'Show NEXT', accelerator: HOTKEY, click: showPanel },
-    { label: 'Hide', click: hidePanel },
-    { type: 'separator' },
+// The island shows what the HUD is doing, including a reply it finishes after being hidden.
+let mirroring = false;
+function mirrorHud(s) {
+  const live = !!s && s.state !== 'idle' && !notch?.isActive();
+  if (live) notch?.send('hud:mirror', s);
+  else if (mirroring) notch?.send('hud:mirror', null);
+  mirroring = live;
+}
+
+function quickHide() {
+  toPanel('hud:quiet');
+  hidePanel();
+  notch?.quickHide();
+}
+
+function extraMenuItems() {
+  return [
     {
       label: 'Keep on Top', type: 'checkbox', checked: state.alwaysOnTop,
       click: item => { state = saveState({ alwaysOnTop: item.checked }); panelWin?.setAlwaysOnTop(item.checked, 'floating'); },
@@ -160,24 +210,14 @@ function buildTrayMenu() {
       label: 'Open at Login', type: 'checkbox', checked: state.launchAtLogin,
       click: item => { state = saveState({ launchAtLogin: item.checked }); try { app.setLoginItemSettings({ openAtLogin: item.checked }); } catch { /* unsigned dev build — unavailable until packaged */ } },
     },
-    { type: 'separator' },
     { label: 'Open Full Window', click: createFullWindow },
-    { type: 'separator' },
-    { label: 'Quit NEXT', click: () => app.quit() },
-  ]);
+  ];
 }
 
-function createTray() {
-  const img = nativeImage.createFromPath(trayIconPath());
-  tray = new Tray(img);
-  tray.setToolTip(`NEXT — ${HOTKEY.replace('Command', '⌘').replace('Shift', '⇧')} to summon`);
-  tray.setContextMenu(buildTrayMenu());
-  // Left-click toggles the panel; right-click (contextmenu) shows the menu above.
-  tray.on('click', () => {
-    togglePanel();
-    if (process.platform !== 'darwin') tray.setContextMenu(buildTrayMenu());
-  });
-}
+ipcMain.on('hud:open', showPanel);
+ipcMain.on('hud:close', hidePanel);
+ipcMain.on('hud:state', (_e, s) => mirrorHud(s));
+ipcMain.handle('voice:owner-get', () => ({ owner: voiceOwner }));
 
 // ── IPC from the widget's drag-bar buttons ────────────────────────────────
 
@@ -200,7 +240,7 @@ ipcMain.handle('panel:toggle-pin', () => {
   const next = !state.alwaysOnTop;
   state = saveState({ alwaysOnTop: next });
   panelWin?.setAlwaysOnTop(next, 'floating');
-  tray?.setContextMenu(buildTrayMenu());
+  stealth?.refreshMenu();
   return next;
 });
 
@@ -210,24 +250,50 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', showPanel);
+  // Opened again from Finder/Spotlight. macOS sends 'activate' to the running app;
+  // 'second-instance' only comes from launching the binary directly.
+  app.on('activate', () => notch?.summon());
+  app.on('second-instance', () => notch?.summon());
 
   app.whenReady().then(() => {
     if (process.platform === 'darwin') app.dock.hide();   // menu-bar-only: no Dock icon
-    createTray();
+
+    stealth = createStealth({
+      userDataPath: app.getPath('userData'),
+      backendUrl: BACKEND,
+      iconDir: app.isPackaged ? path.join(process.resourcesPath, 'build') : path.join(__dirname, 'build'),
+      broadcast,
+      onSummon: () => notch.summon(),
+      onQuickHide: quickHide,
+      onOpenHud: showPanel,
+      getExtraMenuItems: extraMenuItems,
+    });
+    notch = createNotch({
+      backendUrl: BACKEND,
+      pageFile: IS_DEV ? undefined : path.join(__dirname, 'dist', 'notch.html'),
+      preloadPath: path.join(__dirname, 'preload.cjs'),
+      getMode: () => stealth.get(),
+      onFocusReleased: yieldFocus,
+    });
+
+    stealth.onChange(({ stealth: on }) => {
+      notch.setStealth(on);
+      if (on) hidePanel();
+    });
+    let wasActive = false;
+    notch.onActivity(({ active }) => {
+      if (active && !wasActive) { toPanel('hud:quiet'); mirrorHud(null); }
+      wasActive = active;
+      updateVoiceOwner();
+    });
+
+    stealth.start();
+    notch.start();
     try { app.setLoginItemSettings({ openAtLogin: state.launchAtLogin }); } catch { /* unsigned dev build — unavailable until packaged */ }
-    globalShortcut.register(HOTKEY, togglePanel);
-    showPanel();   // land visible on first launch so the app doesn't feel like it silently vanished
+    if (!globalShortcut.register(HOTKEY, togglePanel)) console.warn(`[NEXT] hotkey ${HOTKEY} is taken`);
   });
 
-  app.on('will-quit', () => globalShortcut.unregisterAll());
+  app.on('before-quit', () => { quitting = true; });
+  app.on('will-quit', () => { stealth?.destroy(); notch?.destroy(); globalShortcut.unregisterAll(); });
   app.on('window-all-closed', () => { /* menu-bar app: stay resident when panel/full window close */ });
-  // Reopening from Finder/Spotlight/Launchpad while already running is handled entirely
-  // by 'second-instance' above (unambiguous — it only fires for that exact case). Clicking
-  // the tray icon ALSO fires macOS's 'activate' event (sometimes before its own 'click'
-  // event, sometimes after — no reliable ordering), which kept fighting togglePanel()'s
-  // open/close decision no matter how this was guarded by timing. So 'activate' no longer
-  // drives visibility at all — it only creates the panel on the rare chance it doesn't
-  // exist yet, which by the time anything can click the tray it always already does.
-  app.on('activate', () => { if (!panelWin) showPanel(); });
 }

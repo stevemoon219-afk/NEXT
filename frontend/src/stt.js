@@ -87,9 +87,15 @@ async function mic() {
   return sharedStream;
 }
 
+/** Let go of the microphone entirely (macOS shows its indicator while it is held). */
+export function releaseMic() {
+  sharedStream?.getTracks().forEach(t => t.stop());
+  sharedStream = null;
+}
+
 /**
  * Records until `silenceMs` of quiet after speech was heard (or `maxMs`).
- * Returns { stop, done } — `done` resolves to a Blob (or null if nothing was said).
+ * Returns { stop, done, mic } — `done` resolves to a Blob (or null if nothing was said).
  */
 export async function recordUntilSilence({ silenceMs = 1600, maxMs = 30000, onLevel } = {}) {
   const stream = await mic();
@@ -130,7 +136,7 @@ export async function recordUntilSilence({ silenceMs = 1600, maxMs = 30000, onLe
   });
   rec.start(100);
   tick();
-  return { done, stop: () => rec.state === "recording" && rec.stop(), cancel: () => { cancelled = true; rec.state === "recording" && rec.stop(); } };
+  return { done, mic: stream.getAudioTracks()[0]?.label || "", stop: () => rec.state === "recording" && rec.stop(), cancel: () => { cancelled = true; rec.state === "recording" && rec.stop(); } };
 }
 
 export async function transcribeBlob(blob) {

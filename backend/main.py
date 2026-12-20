@@ -24,15 +24,17 @@ import scheduler as sched
 import research_agent as ra
 import news_pipeline as news
 import vault
+import commands
+from origin_guard import OriginGuard, DEV_ORIGINS
 
 load_dotenv()
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
 # CORS_ORIGINS env var: comma-separated list, e.g.
 #   http://localhost:8000,https://mymac.tail1234.ts.net
-# Defaults to "*" for local dev; set explicitly in production.
-_raw_origins = os.getenv("CORS_ORIGINS", "*")
-CORS_ORIGINS  = ["*"] if _raw_origins.strip() == "*" else [o.strip() for o in _raw_origins.split(",")]
+# Unset, only NEXT's own pages and dev servers may call the API (see origin_guard.py).
+_extra_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+CORS_ORIGINS   = ["*"] if "*" in _extra_origins else DEV_ORIGINS + _extra_origins
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
 # API paths that require Bearer token (when NEXT_AUTH_TOKEN is set).
@@ -40,7 +42,7 @@ CORS_ORIGINS  = ["*"] if _raw_origins.strip() == "*" else [o.strip() for o in _r
 _AUTH_TOKEN  = os.getenv("NEXT_AUTH_TOKEN", "")
 _AUTH_PATHS  = ("/tts", "/config", "/modes", "/vault",
     "/chat", "/stt", "/upload", "/memory",
-    "/schedule", "/news", "/research", "/screenshot", "/shutdown",
+    "/schedule", "/news", "/research", "/screenshot", "/shutdown", "/api",
 )
 
 class _AuthMiddleware(BaseHTTPMiddleware):
@@ -63,6 +65,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(_AuthMiddleware)
+# Added last, so it runs first.
+app.add_middleware(OriginGuard, api_paths=(*_AUTH_PATHS, "/health", "/ws"), extra_origins=_extra_origins)
+app.include_router(commands.router)      # /api/mode
 
 db = MemoryDB()
 
@@ -129,6 +134,8 @@ def _history() -> list[dict]:
 @app.post("/chat")
 async def chat(req: ChatReq):
     """Non-streaming, tool-capable. Same shape as before: reply / tools / media."""
+    if (done := commands.handle(req.message)):
+        return done                      # instant command: no LLM, nothing saved
     result = await agent.complete(req.message, req.all_screens(), _history(), req.intent)
     if result.get("reply"):
         db.save(req.message, result["reply"])
@@ -138,9 +145,14 @@ async def chat(req: ChatReq):
 @app.post("/chat/stream")
 async def chat_stream(req: ChatReq):
     """SSE stream. Events: text | tool | media | done | error."""
-    history = _history()
+    command = commands.handle(req.message)   # instant command: no LLM, nothing saved
+    history = [] if command else _history()
 
     async def generate():
+        if command:
+            for ev in commands.sse_events(command):
+                yield f"data: {json.dumps(ev)}\n\n"
+            return
         reply = ""
         try:
             async for ev in agent.run(req.message, req.all_screens(), history, req.intent):
@@ -441,13 +453,19 @@ async def speech_to_text(audio: UploadFile = File(...)):
         tmp_path = f.name
 
     def _run():
+        import numpy as np, whisper
         model  = _get_whisper()
+        sound  = whisper.load_audio(tmp_path)
         result = model.transcribe(
-            tmp_path, language="en", fp16=False,
+            sound, language="en", fp16=False,
             condition_on_previous_text=False,
             initial_prompt=stt_prompt(),
         )
-        return apply_stt_corrections(result["text"].strip())
+        text = apply_stt_corrections(result["text"].strip())
+        if not text:     # loudness only, never the audio: tells a dead mic from unclear speech
+            rms = float(np.sqrt(np.mean(sound ** 2))) if len(sound) else 0.0
+            print(f"[STT] no words in {len(sound) / 16000:.1f}s of audio, level {20 * np.log10(max(rms, 1e-6)):.0f} dB", flush=True)
+        return text
 
     try:
         transcript = await asyncio.to_thread(_run)

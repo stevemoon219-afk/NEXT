@@ -16,11 +16,12 @@ import { T, FONT_UI, FONT_MONO, FONT_HEAD, accentFor, hexRgb, rgba } from "./the
 import SchedulePanel   from "./components/SchedulePanel";
 import VaultGraph      from "./components/VaultGraph";
 import InfiniteBoard   from "./components/InfiniteBoard";
+import WhiteboardPanel from "./components/WhiteboardPanel";
 import ResearchMonitor from "./components/ResearchMonitor";
 import NewsScroll      from "./components/NewsScroll";
 import MapView         from "./components/MapView";
 import { useMode, detectIntent } from "./hooks/useMode";
-import { loadSttConfig, sttConfig, correctTranscript, pickAlternative, recordUntilSilence, transcribeBlob } from "./stt";
+import { loadSttConfig, sttConfig, correctTranscript, pickAlternative, recordUntilSilence, transcribeBlob, releaseMic } from "./stt";
 import { useStream }    from "./hooks/useStream";
 import { useSchedule }  from "./hooks/useSchedule";
 import { useResearch }  from "./hooks/useResearch";
@@ -90,6 +91,7 @@ export default function Next() {
   const autoRef = useRef(true);
   const statusRef = useRef("STANDBY");
   const startVoiceRef = useRef(null);
+  const micTappedRef  = useRef(false);   // this recording was started with the mic button
   const convRef = useRef([]);
   const popupIdRef = useRef(0);
   const activateRef = useRef(null);
@@ -118,6 +120,7 @@ export default function Next() {
   const [showSchedule,  setShowSchedule]  = useState(false);
   const [showMindMap,   setShowMindMap]   = useState(false);
   const [showBoard,     setShowBoard]     = useState(false);
+  const [teachCanvas,   setTeachCanvas]   = useState(false);   // Teach mode: free-drawing canvas over the lesson
   const [showResearch,  setShowResearch]  = useState(false);
   const [showNews,      setShowNews]      = useState(false);
   const [showSidebars,  setShowSidebars]  = useState(true);
@@ -131,6 +134,15 @@ export default function Next() {
     && window.nextDesktop?.isElectron
     && new URLSearchParams(window.location.search).get("widget") === "1";
   const [widgetPinned, setWidgetPinned] = useState(true);
+
+  // Shared with the notch island (Electron only): one window may hold the mic at a time,
+  // and stealth mode silences speech. In a plain browser the HUD always owns its mic.
+  const [micAllowed, setMicAllowed] = useState(!isElectronWidget);
+  const [hudVisible, setHudVisible] = useState(true);
+  const micAllowedRef = useRef(!isElectronWidget);
+  const stealthRef    = useRef(false);
+  const publishedRef  = useRef({ state: "idle", transcript: "", response: "", level: 0 });
+  const dropReplyRef  = useRef(false);   // quick hide: don't speak a reply still in flight
   const [mapQuery,      setMapQuery]      = useState("New York");
   const [pendingConfirm, setPendingConfirm] = useState(null); // { action: string } | null
 
@@ -146,7 +158,8 @@ export default function Next() {
 
   // Double-clap detection before activation
   useEffect(() => {
-    if (activated) return;
+    if (activated || !micAllowed) return;
+    let cancelled = false;
     let audioCtx, analyser, source, stream, raf;
     let firstClap = 0;
     let clapLocked = false;
@@ -158,6 +171,7 @@ export default function Next() {
     const start = async () => {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        if (cancelled) { stream.getTracks().forEach(t => t.stop()); return; }
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         analyser = audioCtx.createAnalyser();
         analyser.fftSize = 256;
@@ -190,14 +204,15 @@ export default function Next() {
     };
 
     const cleanup = () => {
+      cancelled = true;
       cancelAnimationFrame(raf);
       stream?.getTracks().forEach(t => t.stop());
-      audioCtx?.close();
+      if (audioCtx?.state !== "closed") audioCtx?.close();
     };
 
     start();
     return cleanup;
-  }, [activated]);
+  }, [activated, micAllowed]);
 
   // Clock + simulated metrics
   useEffect(() => {
@@ -215,7 +230,7 @@ export default function Next() {
 
   // Poll screenshot — 5 s normally, 2 s while in watch mode
   useEffect(() => {
-    if (!activated) return;
+    if (!activated || !hudVisible) return;
     const poll = async () => {
       try {
         const r = await fetch(`${API}/screenshot`);
@@ -227,12 +242,12 @@ export default function Next() {
     poll();
     const t = setInterval(poll, watching ? 2000 : 5000);
     return () => clearInterval(t);
-  }, [activated, watching]);
+  }, [activated, watching, hudVisible]);
 
   // Auto-restart listening after STANDBY.
   // Always wait MIN_SILENCE ms after TTS ends so the mic never catches NEXT's echo.
   useEffect(() => {
-    if (status !== "STANDBY" || !autoRef.current || !activated) return;
+    if (status !== "STANDBY" || !autoRef.current || !activated || !micAllowed) return;
 
     const elapsed = Date.now() - speakEndRef.current;
     const wait    = Math.max(600, MIN_SILENCE - elapsed); // at least 600 ms even on first boot
@@ -244,7 +259,7 @@ export default function Next() {
     }, wait);
 
     return () => clearTimeout(t);
-  }, [status, activated]);
+  }, [status, activated, micAllowed]);
 
   const stopSpeak = useCallback(() => {
     if (ttsAudioRef.current) {
@@ -256,13 +271,55 @@ export default function Next() {
     isSpeakingRef.current = false;
   }, []);
 
+  // Local recordings live in whisperRef, not recogRef. A cancelled one is discarded quietly.
+  const cancelRecording = useCallback(() => {
+    if (!whisperRef.current) return;
+    cancelNextRef.current = true;
+    whisperRef.current.cancel();
+    whisperRef.current = null;
+  }, []);
+
+  // Stealth means nothing is spoken. The app pushes the mode; a browser tab has to ask.
+  const speechMuted = useCallback(async () => {
+    if (isElectronWidget) return stealthRef.current;
+    try {
+      const r = await fetch(`${API}/api/mode`, { signal: AbortSignal.timeout(800) });
+      return r.ok ? !!(await r.json()).stealth : false;
+    } catch { return false; }
+  }, [isElectronWidget]);
+
+  // Loudness of NEXT's voice, so the notch island can animate with it
+  const publishLevel = useCallback((audio) => {
+    if (!window.nextDesktop?.publishState || !audio.captureStream) return;
+    audio.addEventListener("playing", () => {
+      try {
+        const ctx = new AudioContext();
+        const an  = ctx.createAnalyser(); an.fftSize = 512;
+        ctx.createMediaStreamSource(audio.captureStream()).connect(an);
+        const buf = new Float32Array(an.fftSize);
+        const t = setInterval(() => {
+          if (audio.paused || audio.ended) { clearInterval(t); ctx.close(); return; }
+          an.getFloatTimeDomainData(buf);
+          let sum = 0; for (const v of buf) sum += v * v;
+          window.nextDesktop.publishState({ ...publishedRef.current, level: Math.min(1, Math.sqrt(sum / buf.length) * 5) });
+        }, 66);
+      } catch { /* animation only */ }
+    }, { once: true });
+  }, []);
+
   const speak = useCallback(async (text) => {
     // 1. Kill the mic first — completely, before any audio plays
+    cancelRecording();
     if (recogRef.current) {
-      try { recogRef.current.abort(); } catch {} whisperRef.current?.cancel();
+      try { recogRef.current.abort(); } catch {}
       recogRef.current = null;
     }
     stopSpeak();
+    if (dropReplyRef.current || await speechMuted()) {
+      speakEndRef.current = Date.now();
+      setStatus("STANDBY");
+      return;
+    }
     isSpeakingRef.current = true;
 
     const done = () => {
@@ -279,13 +336,16 @@ export default function Next() {
       });
       if (!r.ok) throw new Error(`TTS ${r.status}`);
       const blob = await r.blob();
+      if (!isSpeakingRef.current) return;   // stopped (stealth, quick hide, interrupt) while loading
       const url  = URL.createObjectURL(blob);
       const audio = new Audio(url);
       ttsAudioRef.current = audio;
+      publishLevel(audio);
       audio.onended = () => { URL.revokeObjectURL(url); done(); };
       audio.onerror = () => { URL.revokeObjectURL(url); done(); };
-      setTimeout(() => audio.play(), 200);
+      setTimeout(() => { if (ttsAudioRef.current === audio) audio.play().catch(done); }, 200);
     } catch {
+      if (!isSpeakingRef.current) return;
       // Fallback: browser speechSynthesis with Daniel/male-voice priority
       const s = window.speechSynthesis;
       const u = new SpeechSynthesisUtterance(text);
@@ -310,7 +370,37 @@ export default function Next() {
       };
       s.getVoices().length ? go() : (s.onvoiceschanged = go);
     }
-  }, [stopSpeak]);
+  }, [stopSpeak, cancelRecording, speechMuted, publishLevel]);
+
+  // ── Link to the Electron shell: mode, mic ownership, visibility, quick hide ──
+  useEffect(() => {
+    if (!isElectronWidget || !window.nextDesktop.publishState) return;
+    const state = { LISTENING: "listening", PROCESSING: "thinking", SPEAKING: "speaking" }[status] || "idle";
+    publishedRef.current = { state, transcript, response, level: 0 };
+    window.nextDesktop.publishState(publishedRef.current);
+  }, [isElectronWidget, status, transcript, response]);
+
+  useEffect(() => {
+    if (!isElectronWidget || !window.nextDesktop.onVoiceOwner) return;
+    const d = window.nextDesktop;
+    const silence = () => { stopSpeak(); setStatus(s => (s === "SPEAKING" ? "STANDBY" : s)); };
+    const setOwner = ({ owner }) => {
+      const mine = owner === "hud";
+      micAllowedRef.current = mine;
+      setMicAllowed(mine);
+      if (!mine) { cancelRecording(); releaseMic(); }
+    };
+    const setStealth = ({ stealth }) => { stealthRef.current = stealth; if (stealth) silence(); };
+    const offs = [
+      d.onVoiceOwner(setOwner),
+      d.onMode(setStealth),
+      d.onVisibility(({ visible }) => setHudVisible(visible)),
+      d.onQuiet(() => { if (statusRef.current === "PROCESSING") dropReplyRef.current = true; silence(); }),
+    ];
+    d.getVoiceOwner().then(setOwner);
+    d.getMode().then(setStealth);
+    return () => offs.forEach(off => off());
+  }, [isElectronWidget, stopSpeak, cancelRecording]);
 
   const shutdown = useCallback(() => {
     speak("Standing by, sir. Neural interface going offline.");
@@ -325,7 +415,8 @@ export default function Next() {
     speak("Going to sleep, sir. Clap twice or tap to wake me.");
     setTimeout(() => {
       stopSpeak();
-      if (recogRef.current) { try { recogRef.current.abort(); } catch {} whisperRef.current?.cancel(); recogRef.current = null; }
+      cancelRecording();
+      if (recogRef.current) { try { recogRef.current.abort(); } catch {} recogRef.current = null; }
       autoRef.current = false;
       resetMode();
       setStatus("STANDBY");
@@ -334,7 +425,7 @@ export default function Next() {
       setSleeping(true);
       setActivated(false);
     }, 2600);
-  }, [speak, resetMode, stopSpeak]);
+  }, [speak, resetMode, stopSpeak, cancelRecording]);
 
   const SHUTDOWN_PHRASES = ["shut down", "shutdown", "close next", "go offline", "power down", "stand down", "turn yourself off", "close yourself", "goodbye next"];
   const SLEEP_PHRASES    = ["go to sleep", "sleep mode", "sleep now", "hibernate", "take a rest", "standby mode", "go standby", "rest now", "snooze"];
@@ -371,6 +462,7 @@ export default function Next() {
       return;
     }
 
+    dropReplyRef.current = false;
     const intent = detectIntent(text);
     // Internal system triggers — don't show in chat log or transcript
     const isGreeting = text === "greet" || text === "wake";
@@ -383,6 +475,19 @@ export default function Next() {
     setResponse("");
     setStatus("PROCESSING");
     setInputVal("");
+    // The backend recognised a command (stealth, show/hide this window): it never reached
+    // the model, so take it back out of the visible log.
+    const runCommand = ({ command, value }, reply) => {
+      if (!isGreeting) { convRef.current = msgs.slice(0, -1); setLog([...convRef.current]); }
+      setTranscript(""); setResponse(reply || ""); setThought("");
+      if (intent !== "normal") resetMode();
+      if (command === "stealth") { stealthRef.current = value; window.nextDesktop?.setStealth?.(value); }
+      if (command === "hud") (value ? window.nextDesktop?.openHud : window.nextDesktop?.closeHud)?.();
+      if (reply) { setStatus("SPEAKING"); speak(reply); }
+      else { stopSpeak(); setStatus("STANDBY"); }
+    };
+    const EMPTY = "No reply came back, sir. Please try again.";
+
     let screens = [];
     if (!isGreeting) {
       try {
@@ -396,6 +501,7 @@ export default function Next() {
 
     if (intent !== "normal") {
       // Streaming mode — open workspace/whiteboard panel
+      setTeachCanvas(false);
       startMode(intent, text);
       const announcement = PANEL_ANNOUNCE[intent] || "Processing, sir.";
       setResponse(announcement);
@@ -410,8 +516,10 @@ export default function Next() {
         onTool: (t) => setToolLog(prev => [{ ...t, ts: Date.now() }, ...prev].slice(0, 30)),
         onThinking: (t) => setThought(prev => (prev + t).slice(-600)),
         onStart: (info) => { setThought(""); setRunInfo(info); },
-        onDone: (full) => {
+        onDone: (full, ev) => {
+          if (ev?.command) { runCommand(ev.command, ev.reply); return; }
           setThought("");
+          if (!full.trim()) { setResponse(EMPTY); setStatus("SPEAKING"); speak(EMPTY); return; }
           const full2 = [...msgs, { role: "assistant", content: full, ts: Date.now() }];
           convRef.current = full2;
           setLog([...full2]);
@@ -438,11 +546,13 @@ export default function Next() {
             onChunk:    () => {},
             onThinking: (t) => setThought(prev => (prev + t).slice(-600)),
             onStart:    (info) => { setThought(""); setRunInfo(info); },
-            onDone:     (full, ev) => resolve({ reply: full, tools: ev?.tools || [], media: ev?.media || null }),
+            onDone:     (full, ev) => resolve({ reply: full, tools: ev?.tools || [], media: ev?.media || null, command: ev?.command, commandReply: ev?.reply }),
             onError:    (e) => reject(new Error(e || "stream error")),
           });
         });
         setThought("");
+        if (data.command) { runCommand(data.command, data.commandReply); return; }
+        if (!data.reply.trim()) { setResponse(EMPTY); setStatus("SPEAKING"); speak(EMPTY); return; }
 
         const full2 = [...msgs, { role: "assistant", content: data.reply, ts: Date.now() }];
         convRef.current = full2;
@@ -496,20 +606,31 @@ export default function Next() {
         speak(msg);
       }
     }
-  }, [speak, shutdown, sleep, streamMessage, startMode, appendContent, pendingConfirm]);
+  }, [speak, shutdown, sleep, streamMessage, startMode, appendContent, pendingConfirm, resetMode, stopSpeak]);
 
   // ── Whisper engine: record locally until silence, transcribe on the backend ──
   const startWhisperVoice = useCallback(async () => {
+    const tapped = micTappedRef.current;
+    micTappedRef.current = false;
+    // Only after a press of the mic button: between turns, silence is normal.
+    const unheard = mic => {
+      const name = mic.replace(/^Default - /, "").replace(/ \((Built-in|Bluetooth|[0-9a-f:]+)\)$/i, "");
+      autoRef.current = false;         // listening again at once would hide this
+      setResponse(`I didn't catch any words${name ? ` through ${name}` : ""}, sir. Check System Settings → Sound → Input, then tap the mic again.`);
+    };
     setStatus("LISTENING");
     setTranscript("");
     voiceInputRef.current = "";
     try {
+      cancelNextRef.current = false;
       const session = await recordUntilSilence();
+      if (!micAllowedRef.current) { session.cancel(); releaseMic(); setStatus("STANDBY"); return; }
       whisperRef.current = session;
       const blob = await session.done;
-      whisperRef.current = null;
-      if (cancelNextRef.current) { cancelNextRef.current = false; setStatus("STANDBY"); return; }
+      if (whisperRef.current === session) whisperRef.current = null;
+      if (cancelNextRef.current) { cancelNextRef.current = false; setStatus(s => (s === "LISTENING" ? "STANDBY" : s)); return; }
       if (!blob) {
+        if (tapped) unheard(session.mic);
         setStatus("STANDBY");
         const now = Date.now();
         const w = restartFailRef.current;
@@ -521,7 +642,7 @@ export default function Next() {
       setTranscript("…");
       const q = await transcribeBlob(blob);
       if (q) { restartFailRef.current = { count: 0, windowStart: 0 }; setTranscript(q); sendMessage(q); }
-      else setStatus("STANDBY");
+      else { setTranscript(""); if (tapped) unheard(session.mic); setStatus("STANDBY"); }
     } catch (e) {
       console.warn("whisper stt:", e);
       whisperRef.current = null;
@@ -531,6 +652,7 @@ export default function Next() {
   }, [sendMessage]);
 
   const startVoice = useCallback(() => {
+    if (!micAllowedRef.current) return;   // the notch island has the mic
     const s = statusRef.current;
     if (s === "PROCESSING" || s === "SPEAKING" || s === "LISTENING") return;
     // Don't start if synthesis is still audible
@@ -543,7 +665,7 @@ export default function Next() {
     if (sttConfig().stt_engine === "whisper" || window.nextDesktop?.isElectron) { startWhisperVoice(); return; }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { setResponse("Voice recognition unavailable, sir."); return; }
-    if (recogRef.current) { try { recogRef.current.abort(); } catch {} whisperRef.current?.cancel(); }
+    if (recogRef.current) { try { recogRef.current.abort(); } catch {} }
 
     const rec = new SR();
     // continuous = true  → browser won't auto-stop on short pauses
@@ -640,23 +762,26 @@ export default function Next() {
   // Interrupt NEXT mid-sentence and start listening immediately
   const interrupt = useCallback(() => {
     stopSpeak();
-    if (recogRef.current) { try { recogRef.current.abort(); } catch {} whisperRef.current?.cancel(); recogRef.current = null; }
+    cancelRecording();
+    if (recogRef.current) { try { recogRef.current.abort(); } catch {} recogRef.current = null; }
     speakEndRef.current = 0;       // bypass min-silence guard
     statusRef.current = "STANDBY"; // make startVoice think we're idle
     setStatus("STANDBY");
     setResponse("");
     setTimeout(() => startVoiceRef.current?.(), 80);
-  }, [stopSpeak]);
+  }, [stopSpeak, cancelRecording]);
 
   // Voice-amplitude interrupt — if user speaks louder than speaker bleed while NEXT talks, cut it off
   useEffect(() => {
-    if (status !== "SPEAKING" || !activated) return;
+    if (status !== "SPEAKING" || !activated || !micAllowed) return;
+    let cancelled = false;
     let audioCtx, analyser, source, stream, raf;
     const THRESHOLD = 68; // 0-255; speaker bleed ~20-40, direct speech ~70+
 
     const start = async () => {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        if (cancelled) { stream.getTracks().forEach(t => t.stop()); return; }
         audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         analyser = audioCtx.createAnalyser();
         analyser.fftSize = 256;
@@ -665,7 +790,7 @@ export default function Next() {
         source.connect(analyser);
         const data = new Uint8Array(analyser.frequencyBinCount);
         const check = () => {
-          if (statusRef.current !== "SPEAKING") { cleanup(); return; }
+          if (cancelled || statusRef.current !== "SPEAKING") { cleanup(); return; }
           analyser.getByteFrequencyData(data);
           const avg = data.reduce((s, v) => s + v, 0) / data.length;
           if (avg > THRESHOLD) { cleanup(); interrupt(); return; }
@@ -676,13 +801,14 @@ export default function Next() {
       } catch {}
     };
     const cleanup = () => {
+      cancelled = true;
       cancelAnimationFrame(raf);
       stream?.getTracks().forEach(t => t.stop());
-      audioCtx?.close();
+      if (audioCtx?.state !== "closed") audioCtx?.close();
     };
     start();
     return cleanup;
-  }, [status, activated, interrupt]);
+  }, [status, activated, micAllowed, interrupt]);
 
   const activate = useCallback((wasSleeping) => {
     const s = window.speechSynthesis;
@@ -708,6 +834,7 @@ export default function Next() {
       setStatus("STANDBY");
     } else {
       autoRef.current = true;
+      micTappedRef.current = true;
       startVoice();
     }
   }, [status, startVoice, interrupt]);
@@ -925,7 +1052,9 @@ export default function Next() {
       )}
       {showTeachBoard && !showWorkspace && (
         <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:NAV, zIndex:15, animation:"n-center-in 0.3s ease-out" }}>
-          <InfiniteBoard onClose={resetMode}/>
+          <WhiteboardPanel rawContent={rawContent} taskName={taskName} streaming={streaming} onClose={resetMode}
+            onSwitchCanvas={() => setTeachCanvas(true)}/>
+          {teachCanvas && <InfiniteBoard onClose={() => setTeachCanvas(false)}/>}
         </div>
       )}
       {showMap && (
