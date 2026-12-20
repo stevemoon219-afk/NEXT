@@ -74,7 +74,7 @@ class MirrorWait(unittest.IsolatedAsyncioTestCase):
 
 class Routes(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(main.app, client=("127.0.0.1", 50000))
+        self.client = TestClient(main.app, base_url="http://localhost:8000", client=("127.0.0.1", 50000))
         self.client.post("/api/mode", json={"stealth": False})
         self.agent_calls, self.saved = [], []
         async def run(message, *a):
@@ -117,7 +117,7 @@ class Routes(unittest.TestCase):
         self.assertEqual((self.agent_calls, self.saved), ([q, q], [(q, "hi"), (q, "hi")]))
 
     def test_remote_clients_need_the_token(self):
-        remote = TestClient(main.app, client=("100.64.0.9", 50000))
+        remote = TestClient(main.app, base_url="http://localhost:8000", client=("100.64.0.9", 50000))
         with patch.object(main, "_AUTH_TOKEN", "dummy"):
             self.assertEqual(remote.get("/api/mode").status_code, 401)
             self.assertEqual(remote.post("/api/mode", json={"stealth": True}).status_code, 401)

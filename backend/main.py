@@ -25,15 +25,16 @@ import research_agent as ra
 import news_pipeline as news
 import vault
 import commands
+from origin_guard import OriginGuard, DEV_ORIGINS
 
 load_dotenv()
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
 # CORS_ORIGINS env var: comma-separated list, e.g.
 #   http://localhost:8000,https://mymac.tail1234.ts.net
-# Defaults to "*" for local dev; set explicitly in production.
-_raw_origins = os.getenv("CORS_ORIGINS", "*")
-CORS_ORIGINS  = ["*"] if _raw_origins.strip() == "*" else [o.strip() for o in _raw_origins.split(",")]
+# Unset, only NEXT's own pages and dev servers may call the API (see origin_guard.py).
+_extra_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+CORS_ORIGINS   = ["*"] if "*" in _extra_origins else DEV_ORIGINS + _extra_origins
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
 # API paths that require Bearer token (when NEXT_AUTH_TOKEN is set).
@@ -64,6 +65,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_middleware(_AuthMiddleware)
+# Added last, so it runs first.
+app.add_middleware(OriginGuard, api_paths=(*_AUTH_PATHS, "/health", "/ws"), extra_origins=_extra_origins)
 app.include_router(commands.router)      # /api/mode
 
 db = MemoryDB()
