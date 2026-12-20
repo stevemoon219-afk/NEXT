@@ -122,11 +122,15 @@ export function isEcho(heard, said) {
   return covered / h.length >= 0.7;
 }
 
-/** Shown when a recording had no words in it: usually the wrong mic, so name the one in use. */
-export const unheard = mic => {
+const through = mic => {
   const name = (mic || '').replace(/^Default - /, '').replace(/ \((Built-in|Bluetooth|[0-9a-f:]+)\)$/i, '');
-  return `I didn't catch any words${name ? ` through ${name}` : ''}. To use another mic: System Settings → Sound → Input.`;
+  return name ? ` through ${name}` : '';
 };
+/** Shown when a recording had no words in it: usually the wrong mic, so name the one in use. */
+export const unheard = mic =>
+  `I didn't catch any words${through(mic)}. To use another mic: System Settings → Sound → Input.`;
+/** The same while always listening, where a pause is normal. */
+export const stillHere = mic => `Still listening${through(mic)}. Say “Next” and your question.`;
 
 /** How long an answer card stays up once everything has finished. */
 export const cardMs = text => Math.min(12000, 3500 + text.length * 25);

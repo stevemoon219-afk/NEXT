@@ -133,7 +133,11 @@ export default function Notch({ engine, bridge }) {
   useEffect(() => {
     if (!s.expanded) return;
     const openedAt = performance.now();
-    const key = e => { if (e.key === 'Escape') engine.collapse(); };
+    // A key nothing handles makes macOS beep, or flash the screen when that is switched on.
+    const key = e => {
+      if (e.key === 'Escape') { e.preventDefault(); engine.collapse(); }
+      else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) document.querySelector('.entry textarea')?.focus();
+    };
     const blur = () => { if (performance.now() - openedAt > 400) engine.collapse(); };
     addEventListener('keydown', key);
     addEventListener('blur', blur);
@@ -156,7 +160,7 @@ export default function Notch({ engine, bridge }) {
     : { top: notch.height + 4, width: 64, height: 8, borderRadius: 4 };
 
   return (
-    <div className={`stage ${s.stealth ? 'stealth' : ''} ${hasNotch ? '' : 'no-notch'}`}
+    <div className={`stage ${s.stealth ? 'stealth' : ''} ${s.handsFree ? 'ears' : ''} ${hasNotch ? '' : 'no-notch'}`}
          style={{ '--accent': s.stealth ? '#8b909a' : ACCENT[view.error ? 'error' : view.state] }}>
       {s.stealth && shape === 'collapsed' && (
         <i className="cue" style={{ left: hasNotch ? notch.x + notch.width + 6 : centre - 1.5, top: notch.height / 2 - 1.5 }} />

@@ -110,9 +110,28 @@ test('the mic never opens while a hidden HUD is still speaking, and its echo is 
 });
 test('hands-free ignores speech not addressed to NEXT', async t => {
   const heard = ['so I told them no', 'Next, what time is it?']; let n = 0;
-  const x = setup(t, { api: { transcribe: async () => heard.shift() ?? '' }, audio: { async *utterances(sig) { while (n++ < 2 && !sig.aborted) yield {}; } } });
+  const x = setup(t, { api: { transcribe: async () => heard.shift() ?? '' }, audio: { record: async () => null, async *utterances(sig) { while (n++ < 2 && !sig.aborted) yield {}; } } });
   await tick(); x.on.settings({ handsFree: true }); await tick(30);
   assert.deepEqual(x.log.filter(l => l.startsWith('chat')), ['chat:what time is it?']);
+});
+test('always listening: first request and follow-ups need no name, and off means off', async t => {
+  const heard = ['what time is it', 'and in Tokyo']; let n = 0, open = 0;
+  const x = setup(t, { api: { transcribe: async () => heard.shift() ?? '' }, audio: { async *utterances(sig) {
+    open++;
+    try { if (n++ < 1) yield {}; await new Promise(r => sig.aborted ? r() : sig.addEventListener('abort', r)); } finally { open--; }
+  } } });
+  await tick(); x.on.settings({ handsFree: true });
+  assert.equal(x.s().state, 'listening'); assert.match(x.s().answer, /is on/);
+  await tick(40);
+  assert.deepEqual(x.log.filter(l => l.startsWith('chat')), ['chat:what time is it', 'chat:and in Tokyo']);
+  assert.equal(open, 1);
+  x.on.settings({ handsFree: false }); await tick();
+  assert.equal(open, 0); assert.equal(x.s().state, 'idle'); assert.match(x.s().answer, /is off/);
+});
+test('always listening: silence after switching on is not an error', async t => {
+  const x = setup(t, { audio: { record: async o => { o.onMic('Desk Mic'); return null; } } });
+  await tick(); x.on.settings({ handsFree: true }); await tick();
+  assert.match(x.s().answer, /Still listening through Desk Mic/); assert.equal(x.s().notice, '');
 });
 test('the widget says the backend is down and recovers', async t => {
   let up = false;

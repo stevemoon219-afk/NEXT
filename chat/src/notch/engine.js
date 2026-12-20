@@ -4,13 +4,13 @@
  * aborted (quick hide, interrupt, a newer request) is dropped.
  */
 import {
-  transition, parseConfirm, yesNo, spokenText, refersToScreen, wakeRequest, isEcho, cardMs, unheard,
+  transition, parseConfirm, yesNo, spokenText, refersToScreen, wakeRequest, isEcho, cardMs, unheard, stillHere,
 } from './logic.js';
 
 const OFFLINE = "NEXT's backend isn't running.";
 
 export function createEngine({ bridge, api, audio, timing = {} }) {
-  const { guardMs = 600, ownerWaitMs = 1000, retryMs = 3000 } = timing;
+  const { guardMs = 600, ownerWaitMs = 1000, retryMs = 3000, followMs = 20000 } = timing;
 
   let snap = {
     state: 'idle', expanded: false, stealth: false, handsFree: false, owner: 'notch',
@@ -24,6 +24,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
   let handsRun = null;                    // ... of the hands-free loop
   let cardTimer, beatTimer, historyTimer, keepCard = false;
   let lastSaid = '', quietAt = 0;
+  let followUntil = 0;                    // always listening: until then, no need to say "Next" again
 
   // ── Small pieces ─────────────────────────────────────────────────────────
   function go(event) {
@@ -52,6 +53,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
     beat('error');
     scheduleClear(message);
   }
+  function note(text) { set({ answer: text }); scheduleClear(text); }
   function stop() { run?.abort(); run = null; go('reset'); }
   function begin() { stop(); clearCard(); run = new AbortController(); return run.signal; }
 
@@ -152,6 +154,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
     beat('success');
     await say(spokenText(shown), signal);
     if (signal.aborted) return;
+    if (byVoice) followUntil = Date.now() + followMs;
     if (question && byVoice && !snap.stealth) listen(); else scheduleClear(shown);
   }
 
@@ -163,6 +166,11 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
     await exchange(text, signal, false);
   }
 
+  function nothingHeard(mic) {
+    if (!snap.handsFree) { fail(unheard(mic)); return; }
+    go('reset');
+    note(stillHere(mic));
+  }
   async function listen() {
     if (snap.state === 'listening') { stop(); return; }          // second press cancels
     const signal = begin();
@@ -174,11 +182,11 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
       let mic = '';
       const blob = await audio.record({ signal, onMic: name => { mic = name; }, onLevel: l => { if (!signal.aborted) live.level = l; } });
       if (signal.aborted) return;
-      if (!blob) { fail(unheard(mic)); return; }        // too quiet to count as speech
+      if (!blob) { nothingHeard(mic); return; }         // too quiet to count as speech
       go('heard');
       const text = await api.transcribe(blob, signal);
       if (signal.aborted) return;
-      if (!text) { fail(unheard(mic)); return; }
+      if (!text) { nothingHeard(mic); return; }
       if (isEcho(text, lastSaid)) { go('settle'); return; }
       await exchange(text, signal, true);
     } catch (e) {
@@ -186,7 +194,8 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
     }
   }
 
-  // ── Hands-free: transcribed locally; anything not addressed to NEXT is forgotten ──
+  // ── Always listening (hands-free): transcribed locally; anything not addressed to NEXT is
+  //    forgotten. Right after an answer, whatever is said next counts as addressed to it. ──
   function syncHandsFree() {
     if (!snap.handsFree || !micFree() || snap.state !== 'idle') { handsRun?.abort(); handsRun = null; return; }
     if (handsRun) return;
@@ -196,9 +205,10 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
       if (signal.aborted) return;
       try {
         for await (const blob of audio.utterances(signal)) {
+          const follow = Date.now() < followUntil;
           const text = await api.transcribe(blob, signal).catch(() => '');
           if (signal.aborted) return;
-          const request = text && !isEcho(text, lastSaid) ? wakeRequest(text) : null;
+          const request = text && !isEcho(text, lastSaid) ? wakeRequest(text) ?? (follow ? text : null) : null;
           if (request === null) continue;
           if (!request) { listen(); return; }
           const mine = begin();
@@ -210,6 +220,17 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
         if (!signal.aborted) { const m = friendly(e); set({ notice: m }); beat('error'); scheduleClear(m); }
       }
     })();
+  }
+
+  /** Switched by the hotkey or the menu. Turning it on takes the first request straight away. */
+  function setHandsFree(on) {
+    if (on === snap.handsFree) return;
+    set({ handsFree: on });
+    followUntil = 0;
+    if (!on) { if (snap.state === 'listening') stop(); syncHandsFree(); note('Always listening is off.'); return; }
+    if (snap.state !== 'idle' || !micFree()) { syncHandsFree(); return; }
+    listen();
+    set({ answer: 'Always listening is on. Go ahead.' });
   }
 
   // ── Modes and visibility ─────────────────────────────────────────────────
@@ -269,7 +290,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
 
   const unsubscribe = [
     bridge.onMode(m => setStealth(!!m.stealth)),
-    bridge.onSettings(s => { set({ handsFree: !!s.handsFree }); syncHandsFree(); }),
+    bridge.onSettings(s => setHandsFree(!!s.handsFree)),
     bridge.onSummon(expand),
     bridge.onQuickHide(quickHide),
     bridge.onHudMirror(onMirror),

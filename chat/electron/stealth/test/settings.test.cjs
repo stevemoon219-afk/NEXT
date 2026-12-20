@@ -25,6 +25,11 @@ test('missing and wrongly typed keys fall back one by one', () => {
   assert.deepEqual(createSettings(d, quiet).get(), { ...DEFAULTS, handsFree: true, hotkeyStealth: 'F5' });
 });
 
+test('the old summon hotkey, which macOS owns, moves to the new default', () => {
+  const d = dir(); write(d, '{"hotkeySummon":"Control+Option+Space","handsFree":true}');
+  assert.deepEqual(createSettings(d, quiet).get(), { ...DEFAULTS, handsFree: true });
+});
+
 test('save is atomic: new inode by rename, no temp file left', () => {
   const d = dir(); const s = createSettings(d, quiet);
   s.update({ stealth: true });

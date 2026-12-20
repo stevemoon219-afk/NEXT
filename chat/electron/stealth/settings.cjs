@@ -7,9 +7,13 @@ const DEFAULTS = Object.freeze({
   stealth:         false,
   handsFree:       false,
   hotkeyStealth:   'Control+Option+N',
-  hotkeySummon:    'Control+Option+Space',
+  hotkeySummon:    'Control+Option+T',
+  hotkeyListen:    'Control+Option+L',
   hotkeyQuickHide: 'Control+Option+H',
 });
+
+// The first default for hotkeySummon. macOS uses it to switch keyboard languages.
+const TAKEN_BY_MACOS = 'Control+Option+Space';
 
 /** Keep only known keys of the right type; anything else falls back to its default. */
 function validate(raw) {
@@ -18,7 +22,7 @@ function validate(raw) {
   for (const [key, def] of Object.entries(DEFAULTS)) {
     const v = raw[key];
     if (typeof v !== typeof def) continue;
-    if (typeof v === 'string' && !v.trim()) continue;
+    if (typeof v === 'string' && (!v.trim() || v === TAKEN_BY_MACOS)) continue;
     out[key] = v;
   }
   return out;

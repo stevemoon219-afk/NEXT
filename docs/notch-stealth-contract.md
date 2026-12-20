@@ -62,7 +62,7 @@ Electron main owns `stealth`. Persisted in `<userData>/notch-settings.json`:
 ```json
 { "stealth": false, "handsFree": false,
   "hotkeyStealth": "Control+Option+N",
-  "hotkeySummon": "Control+Option+Space",
+  "hotkeySummon": "Control+Option+T", "hotkeyListen": "Control+Option+L",
   "hotkeyQuickHide": "Control+Option+H" }
 ```
 
@@ -178,7 +178,7 @@ createStealth({ userDataPath, backendUrl, iconDir, broadcast,
 
 `getExtraMenuItems()` returns the existing items (Keep on Top, Open at Login, Open Full Window) for the tray menu.
 
-The stealth module owns the tray, replacing `createTray`. Menu: Stealth (checkbox, shows accelerator), Quick hide, Open NEXT, Ask NEXT (summon), Hands-free listening (checkbox), extras, Quit NEXT. Clicking the icon ONLY shows the menu: use `setContextMenu` and no `click` handler. Icons: `iconTemplate` when off, `iconStealthTemplate` when on; same silhouette size, clearly distinct, template images (22 px and 44 px). Tooltip states the mode. A failed `globalShortcut.register` is logged and shown as a disabled menu line.
+The stealth module owns the tray, replacing `createTray`. Menu: Stealth (checkbox, shows accelerator), Quick hide, Open NEXT, Ask NEXT (summon), Always Listening (checkbox, shows accelerator), extras, Quit NEXT. Clicking the icon ONLY shows the menu: use `setContextMenu` and no `click` handler. Icons: `iconTemplate` when off, `iconStealthTemplate` when on; same silhouette size, clearly distinct, template images (22 px and 44 px). Tooltip states the mode. A failed `globalShortcut.register` is logged and shown as a disabled menu line.
 
 ## 8. Notch window and geometry
 
@@ -202,7 +202,7 @@ Pipeline (own code in `chat/src/notch/`, reusing the request shapes in §1):
 - Always send `intent: "normal"`. Send `screens` only if the message refers to the screen ("my screen", "look at this", "what am I looking at"); otherwise don't call `/screenshot`.
 - `CONFIRM:` replies: show the question and wait for a yes/no. Never auto-confirm.
 - Strip markdown before TTS. Render replies as text, never raw HTML.
-- Hands-free (default off): local Whisper segments; act only on utterances starting with "Next". Drop everything else unsent and unlogged.
+- Always Listening / hands-free (default off, Control+Option+L): switching it on takes one request straight away. After that, local Whisper segments; act only on utterances starting with "Next", or said within 20 s of a spoken exchange. Drop everything else unsent and unlogged.
 - Own-voice echo: ignore a transcript that mostly repeats, in order, what NEXT just said. No listening until about 600 ms after speech ends.
 - Backend unreachable: say so in the island; don't fail silently.
 
