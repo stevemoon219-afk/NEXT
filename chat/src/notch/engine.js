@@ -4,7 +4,7 @@
  * aborted (quick hide, interrupt, a newer request) is dropped.
  */
 import {
-  transition, parseConfirm, yesNo, spokenText, refersToScreen, wakeRequest, isEcho, cardMs,
+  transition, parseConfirm, yesNo, spokenText, refersToScreen, wakeRequest, isEcho, cardMs, unheard,
 } from './logic.js';
 
 const OFFLINE = "NEXT's backend isn't running.";
@@ -171,13 +171,15 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
     if (signal.aborted) return;
     if (!free) { fail('NEXT is still busy in its window.'); return; }
     try {
-      const blob = await audio.record({ signal, onLevel: l => { if (!signal.aborted) live.level = l; } });
+      let mic = '';
+      const blob = await audio.record({ signal, onMic: name => { mic = name; }, onLevel: l => { if (!signal.aborted) live.level = l; } });
       if (signal.aborted) return;
-      if (!blob) { go('stop'); return; }
+      if (!blob) { fail(unheard(mic)); return; }        // too quiet to count as speech
       go('heard');
       const text = await api.transcribe(blob, signal);
       if (signal.aborted) return;
-      if (!text || isEcho(text, lastSaid)) { go('settle'); return; }
+      if (!text) { fail(unheard(mic)); return; }
+      if (isEcho(text, lastSaid)) { go('settle'); return; }
       await exchange(text, signal, true);
     } catch (e) {
       if (!signal.aborted) fail(friendly(e));

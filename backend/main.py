@@ -453,13 +453,19 @@ async def speech_to_text(audio: UploadFile = File(...)):
         tmp_path = f.name
 
     def _run():
+        import numpy as np, whisper
         model  = _get_whisper()
+        sound  = whisper.load_audio(tmp_path)
         result = model.transcribe(
-            tmp_path, language="en", fp16=False,
+            sound, language="en", fp16=False,
             condition_on_previous_text=False,
             initial_prompt=stt_prompt(),
         )
-        return apply_stt_corrections(result["text"].strip())
+        text = apply_stt_corrections(result["text"].strip())
+        if not text:     # loudness only, never the audio: tells a dead mic from unclear speech
+            rms = float(np.sqrt(np.mean(sound ** 2))) if len(sound) else 0.0
+            print(f"[STT] no words in {len(sound) / 16000:.1f}s of audio, level {20 * np.log10(max(rms, 1e-6)):.0f} dB", flush=True)
+        return text
 
     try:
         transcript = await asyncio.to_thread(_run)

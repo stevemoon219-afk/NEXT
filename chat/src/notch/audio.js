@@ -25,11 +25,12 @@ const openMic = () =>
  * Record one utterance: resolves with a Blob after the speaker goes quiet, or null if
  * nobody spoke. Aborting the signal resolves null. Pass `stream` to reuse an open mic.
  */
-export async function record({ signal, stream, onLevel = () => {}, silenceMs = 1500, waitMs = 7000, maxMs = 60000 }) {
+export async function record({ signal, stream, onLevel = () => {}, onMic = () => {}, silenceMs = 1500, waitMs = 7000, maxMs = 60000 }) {
   const mic = stream || await openMic();
   let ctx, timer, recorder;
   try {
     if (signal?.aborted) return null;
+    onMic(mic.getAudioTracks()[0]?.label || '');
     ctx = new AudioContext();
     const m = meter(ctx, ctx.createMediaStreamSource(mic));
     const type = ['audio/webm;codecs=opus', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported(t));

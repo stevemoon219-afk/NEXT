@@ -73,6 +73,13 @@ test('commands leave no trace; only stealth off speaks', async t => {
   assert.equal(x.s().stealth, true); assert.equal(x.s().state, 'idle'); assert.deepEqual(x.s().turns, []);
   assert.ok(x.log.includes('main:true'));   // main must not depend on the backend to hear about it
 });
+test('silence, or a recording without words, says so and names the mic', async t => {
+  for (const blob of [null, {}]) {
+    const x = setup(t, { api: { transcribe: async () => '' }, audio: { record: async o => { o.onMic('Default - Headset (Bluetooth)'); return blob; } } });
+    await x.e.listen();
+    assert.match(x.s().notice, /didn't catch any words through Headset\./); assert.equal(x.s().state, 'idle');
+  }
+});
 test('confirm waits for an answer', async t => {
   const sent = []; let reply = 'CONFIRM: delete notes.txt';
   const x = setup(t, { api: { chat: async b => { sent.push(b.message); return { type: 'done', reply }; } } });

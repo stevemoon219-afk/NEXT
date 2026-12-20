@@ -91,6 +91,7 @@ export default function Next() {
   const autoRef = useRef(true);
   const statusRef = useRef("STANDBY");
   const startVoiceRef = useRef(null);
+  const micTappedRef  = useRef(false);   // this recording was started with the mic button
   const convRef = useRef([]);
   const popupIdRef = useRef(0);
   const activateRef = useRef(null);
@@ -609,6 +610,14 @@ export default function Next() {
 
   // ── Whisper engine: record locally until silence, transcribe on the backend ──
   const startWhisperVoice = useCallback(async () => {
+    const tapped = micTappedRef.current;
+    micTappedRef.current = false;
+    // Only after a press of the mic button: between turns, silence is normal.
+    const unheard = mic => {
+      const name = mic.replace(/^Default - /, "").replace(/ \((Built-in|Bluetooth|[0-9a-f:]+)\)$/i, "");
+      autoRef.current = false;         // listening again at once would hide this
+      setResponse(`I didn't catch any words${name ? ` through ${name}` : ""}, sir. Check System Settings → Sound → Input, then tap the mic again.`);
+    };
     setStatus("LISTENING");
     setTranscript("");
     voiceInputRef.current = "";
@@ -621,6 +630,7 @@ export default function Next() {
       if (whisperRef.current === session) whisperRef.current = null;
       if (cancelNextRef.current) { cancelNextRef.current = false; setStatus(s => (s === "LISTENING" ? "STANDBY" : s)); return; }
       if (!blob) {
+        if (tapped) unheard(session.mic);
         setStatus("STANDBY");
         const now = Date.now();
         const w = restartFailRef.current;
@@ -632,7 +642,7 @@ export default function Next() {
       setTranscript("…");
       const q = await transcribeBlob(blob);
       if (q) { restartFailRef.current = { count: 0, windowStart: 0 }; setTranscript(q); sendMessage(q); }
-      else setStatus("STANDBY");
+      else { setTranscript(""); if (tapped) unheard(session.mic); setStatus("STANDBY"); }
     } catch (e) {
       console.warn("whisper stt:", e);
       whisperRef.current = null;
@@ -824,6 +834,7 @@ export default function Next() {
       setStatus("STANDBY");
     } else {
       autoRef.current = true;
+      micTappedRef.current = true;
       startVoice();
     }
   }, [status, startVoice, interrupt]);
