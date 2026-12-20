@@ -1,0 +1,115 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createEngine } from './engine.js';
+
+const tick = (ms = 5) => new Promise(r => setTimeout(r, ms));
+const deferred = () => { let resolve; const promise = new Promise(a => { resolve = a; }); return { promise, resolve }; };
+
+function setup(t, over = {}) {
+  const on = {}, log = [];
+  const sub = n => cb => { on[n] = cb; return () => {}; };
+  const bridge = {
+    onMode: sub('mode'), onSettings: sub('settings'), onSummon: sub('summon'), onQuickHide: sub('hide'),
+    onHudMirror: sub('mirror'), onVoiceOwner: sub('owner'),
+    getMode: async () => ({ stealth: !!over.stealth, handsFree: false }), getVoiceOwner: async () => ({ owner: over.owner || 'notch' }),
+    setFocus: v => log.push(`focus:${v}`), setInteractive() {}, reportActivity: a => log.push(`act:${a.state}`),
+    openHud: () => log.push('hud:open'), closeHud: () => log.push('hud:close'),
+  };
+  const api = {
+    history: async () => [], screens: async () => { log.push('screens'); return ['img']; },
+    transcribe: async () => 'hello there', tts: async x => { log.push(`tts:${x}`); return new ArrayBuffer(1); },
+    chat: async (b, ev) => { log.push(`chat:${b.message}`); ev({ type: 'text', text: 'Hi.' }); return { type: 'done', reply: 'Hi.' }; },
+    ...over.api,
+  };
+  const audio = { play: async (_d, { onStart }) => onStart(), record: async () => ({}), async *utterances() {}, ...over.audio };
+  const e = createEngine({ bridge, api, audio, timing: { guardMs: 0, ownerWaitMs: 80, retryMs: 20 } });
+  t.after(() => e.destroy());
+  return { e, on, log, s: () => e.getSnapshot(), spoke: () => log.filter(l => l.startsWith('tts')) };
+}
+
+test('typed message is answered and spoken', async t => {
+  const x = setup(t);
+  await x.e.send('hello');
+  assert.deepEqual(x.s().turns.map(m => m.content), ['hello', 'Hi.']);
+  assert.deepEqual(x.spoke(), ['tts:Hi.']);
+  assert.deepEqual(x.log.filter(l => l.startsWith('act')), ['act:thinking', 'act:speaking', 'act:idle']);
+  assert.ok(!x.log.includes('screens'));
+});
+test('quick hide drops a late reply', async t => {
+  const d = deferred(), x = setup(t, { api: { chat: () => d.promise } });
+  const p = x.e.send('hello'); await tick();
+  x.on.hide();
+  d.resolve({ type: 'done', reply: 'late' }); await p;
+  assert.equal(x.s().answer, ''); assert.deepEqual(x.s().turns, []); assert.deepEqual(x.spoke(), []);
+});
+test('stealth on stops speech and later replies are silent', async t => {
+  let aborted = false;
+  const x = setup(t, { audio: { play: (_d, { signal, onStart }) => { onStart(); return new Promise(r => signal.addEventListener('abort', () => { aborted = true; r(); })); } } });
+  const p = x.e.send('hello'); await tick();
+  assert.equal(x.s().state, 'speaking');
+  x.on.mode({ stealth: true }); await p;
+  assert.ok(aborted); assert.equal(x.s().state, 'idle');
+  x.log.length = 0; await x.e.send('again');
+  assert.deepEqual(x.spoke(), []); assert.equal(x.s().answer, 'Hi.');
+});
+test('errors and empty replies are shown', async t => {
+  const x = setup(t, { api: { chat: async () => { throw new Error('boom'); } } });
+  await x.e.send('a'); assert.equal(x.s().notice, 'boom'); assert.equal(x.s().state, 'idle');
+  const y = setup(t, { api: { chat: async () => ({ type: 'done', reply: '' }) } });
+  await y.e.send('a'); assert.equal(y.s().notice, 'No reply came back.');
+});
+test('commands leave no trace; only stealth off speaks', async t => {
+  let cmd = { command: 'stealth', value: false }, reply = 'Stealth off.';
+  const x = setup(t, { stealth: true, api: { chat: async (_b, ev) => { ev({ type: 'command', ...cmd }); return { type: 'done', reply, command: cmd }; } } });
+  await tick();
+  await x.e.send('stealth off');
+  assert.equal(x.s().stealth, false); assert.deepEqual(x.s().turns, []); assert.deepEqual(x.spoke(), ['tts:Stealth off.']);
+  cmd = { command: 'hud', value: true }; reply = ''; x.log.length = 0;
+  await x.e.send('open the menu');
+  assert.ok(x.log.includes('hud:open')); assert.deepEqual(x.spoke(), []);
+  cmd = { command: 'stealth', value: true };
+  await x.e.send('stealth on');
+  assert.equal(x.s().stealth, true); assert.equal(x.s().state, 'idle'); assert.deepEqual(x.s().turns, []);
+});
+test('confirm waits for an answer', async t => {
+  const sent = []; let reply = 'CONFIRM: delete notes.txt';
+  const x = setup(t, { api: { chat: async b => { sent.push(b.message); return { type: 'done', reply }; } } });
+  await x.e.send('delete it');
+  assert.equal(x.s().confirm, 'delete notes.txt'); assert.equal(sent.length, 1);
+  await x.e.answerConfirm(false);
+  assert.equal(sent.length, 1); assert.equal(x.s().confirm, null);
+  await x.e.send('delete it'); reply = 'Done.'; await x.e.answerConfirm(true);
+  assert.equal(sent.at(-1), 'Yes, please proceed.');
+});
+test('the mic waits for ownership, and losing it cancels', async t => {
+  let recorded = 0;
+  const x = setup(t, { owner: 'hud', audio: { record: ({ signal }) => { recorded++; return new Promise(r => signal.addEventListener('abort', () => r(null))); } } });
+  await tick();
+  await x.e.listen(); assert.equal(recorded, 0); assert.match(x.s().notice, /busy/);
+  const p = x.e.listen(); x.on.owner({ owner: 'notch' }); await tick(60);
+  assert.equal(recorded, 1); assert.equal(x.s().state, 'listening');
+  x.on.owner({ owner: 'hud' }); await p; assert.equal(x.s().state, 'idle');
+});
+test('the mic never opens while a hidden HUD is still speaking, and its echo is dropped', async t => {
+  let recorded = 0;
+  const x = setup(t, { api: { transcribe: async () => 'the meeting is at noon' }, audio: { record: async () => { recorded++; return {}; } } });
+  x.on.mirror({ state: 'speaking', response: 'The meeting is at noon.', level: 0.4 });
+  await x.e.listen(); assert.equal(recorded, 0);
+  x.on.mirror(null);
+  await x.e.listen(); assert.equal(recorded, 1);
+  assert.ok(!x.log.some(l => l.startsWith('chat')));
+});
+test('hands-free ignores speech not addressed to NEXT', async t => {
+  const heard = ['so I told them no', 'Next, what time is it?']; let n = 0;
+  const x = setup(t, { api: { transcribe: async () => heard.shift() ?? '' }, audio: { async *utterances(sig) { while (n++ < 2 && !sig.aborted) yield {}; } } });
+  await tick(); x.on.settings({ handsFree: true }); await tick(30);
+  assert.deepEqual(x.log.filter(l => l.startsWith('chat')), ['chat:what time is it?']);
+});
+test('the widget says the backend is down and recovers', async t => {
+  let up = false;
+  const x = setup(t, { api: { history: async () => { if (!up) throw new TypeError('Failed to fetch'); return [{ role: 'user', content: 'old' }]; } } });
+  x.on.summon(); await tick();
+  assert.match(x.s().notice, /isn't running/);
+  up = true; await tick(40);
+  assert.equal(x.s().notice, ''); assert.equal(x.s().turns[0].content, 'old');
+});
