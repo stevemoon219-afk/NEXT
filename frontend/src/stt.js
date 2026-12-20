@@ -87,6 +87,12 @@ async function mic() {
   return sharedStream;
 }
 
+/** Let go of the microphone entirely (macOS shows its indicator while it is held). */
+export function releaseMic() {
+  sharedStream?.getTracks().forEach(t => t.stop());
+  sharedStream = null;
+}
+
 /**
  * Records until `silenceMs` of quiet after speech was heard (or `maxMs`).
  * Returns { stop, done } — `done` resolves to a Blob (or null if nothing was said).

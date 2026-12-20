@@ -17,7 +17,12 @@
     "files": [
       "dist/**/*",
       "electron.cjs",
-      "preload.cjs"
+      "preload.cjs",
+      "electron/**/*.cjs",
+      "!electron/**/*.test.*",
+      "!electron/**/test/**",
+      "!dist/mac*/**",
+      "!dist/*.dmg*"
     ],
     "directories": {
       "buildResources": "public"
