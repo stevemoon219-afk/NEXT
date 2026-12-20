@@ -10,7 +10,7 @@ const RETRY_MS = 3000;
 const DISPLAY_EVENTS = ['display-added', 'display-removed', 'display-metrics-changed'];
 
 /** pageFile: absolute path of the bundled notch.html, so the island works with the backend down. */
-function createNotch({ backendUrl, preloadPath, getMode, pageFile }) {
+function createNotch({ backendUrl, preloadPath, getMode, pageFile, onFocusReleased = () => {} }) {
   let win = null, geometry = null, geometryRun = 0;
   let stealth = false, focused = false, interactive = false;
   let ready = false, pendingSummon = false;       // ready: the page has subscribed to our events
@@ -41,6 +41,7 @@ function createNotch({ backendUrl, preloadPath, getMode, pageFile }) {
       focused = interactive = false;
       win.blur();
       win.setFocusable(false);
+      onFocusReleased();
     }
     applyMouse();
   }

@@ -225,7 +225,9 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
       const turns = await api.history();
       if (!fresh()) return;                              // a newer exchange owns the list
       set({
-        turns: turns.map(t => ({ ...t, content: parseConfirm(t.content) ?? t.content })),
+        turns: turns
+          .filter(t => !(t.role === 'user' && /^(greet|wake)$/.test(t.content)))   // the HUD's own triggers
+          .map(t => ({ ...t, content: parseConfirm(t.content) ?? t.content })),
         ...(snap.notice === OFFLINE && { notice: '' }),
       });
     } catch (e) {

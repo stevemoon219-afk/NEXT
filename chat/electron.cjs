@@ -103,6 +103,12 @@ function createPanel() {
     if (isMainFrame && code !== -3) setTimeout(() => panelWin?.loadURL(HUD_URL), 3000);
   });
 
+  // A crashed page can't say it stopped talking: clear the island and reload.
+  panelWin.webContents.on('render-process-gone', () => {
+    mirrorHud(null);
+    if (!quitting) setTimeout(() => panelWin?.loadURL(HUD_URL), 1000);
+  });
+
   // The desktop HUD, not the phone-style chat app — this IS the "pc version".
   panelWin.loadURL(HUD_URL);
   return panelWin;
@@ -121,9 +127,19 @@ function hidePanel() {
   if (panelWin.isFullScreen()) {
     panelWin.once('leave-full-screen', () => panelWin?.hide());
     panelWin.setFullScreen(false);
-  } else {
-    panelWin.hide();
+    return;
   }
+  panelWin.hide();
+  if (!notch?.window()?.isFocused()) yieldFocus();
+}
+// With no window left to type in, macOS still keeps us frontmost and keystrokes go nowhere.
+// Hiding the app hands focus back to the previous one; show() then restores the island
+// without activating us.
+let appActive = false;
+app.on('did-become-active', () => { appActive = true; });
+app.on('did-resign-active', () => { appActive = false; });
+function yieldFocus() {
+  if (appActive && !isPanelShown() && !fullWin?.isVisible()) { app.hide(); app.show(); }
 }
 // isVisible() stays true for a minimized window even though nothing is on screen — treat
 // "minimized" the same as "hidden" so the tray/hotkey toggle always does the visible thing.
@@ -234,7 +250,10 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => notch?.summon());   // opened again from Finder/Spotlight
+  // Opened again from Finder/Spotlight. macOS sends 'activate' to the running app;
+  // 'second-instance' only comes from launching the binary directly.
+  app.on('activate', () => notch?.summon());
+  app.on('second-instance', () => notch?.summon());
 
   app.whenReady().then(() => {
     if (process.platform === 'darwin') app.dock.hide();   // menu-bar-only: no Dock icon
@@ -254,6 +273,7 @@ if (!gotLock) {
       pageFile: IS_DEV ? undefined : path.join(__dirname, 'dist', 'notch.html'),
       preloadPath: path.join(__dirname, 'preload.cjs'),
       getMode: () => stealth.get(),
+      onFocusReleased: yieldFocus,
     });
 
     stealth.onChange(({ stealth: on }) => {

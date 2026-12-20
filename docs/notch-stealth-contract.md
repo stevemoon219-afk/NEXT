@@ -136,7 +136,7 @@ Existing `panel:*` channels stay unchanged.
 
 `window.nextNotch` (notch window): `getMode()`, `setStealth(v)`, `onMode(cb)`, `onSettings(cb)`, `getGeometry()`, `onGeometry(cb)`, `onSummon(cb)`, `onQuickHide(cb)`, `setInteractive(bool)`, `setFocus(bool)`, `reportActivity({state, active})`, `onHudMirror(cb)`, `getVoiceOwner()`, `onVoiceOwner(cb)`, `openHud()`, `closeHud()`.
 
-`window.nextDesktop` (HUD): everything it has today, plus `getMode()`, `onMode(cb)`, `publishState(s)`, `onVisibility(cb)`, `getVoiceOwner()`, `onVoiceOwner(cb)`, `openHud()`, `closeHud()`.
+`window.nextDesktop` (HUD): everything it has today, plus `getMode()`, `setStealth(v)`, `onMode(cb)`, `publishState(s)`, `onVisibility(cb)`, `getVoiceOwner()`, `onVoiceOwner(cb)`, `openHud()`, `closeHud()`.
 
 The notch renderer must also load in a plain browser with no `window.nextNotch`: stub it so the UI can be developed and tested. `?demo=1` cycles the states.
 
