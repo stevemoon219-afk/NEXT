@@ -154,7 +154,7 @@ export default function Notch({ engine, bridge }) {
   if (!geo) return null;
   const { notch, hasNotch } = geo, centre = notch.x + notch.width / 2, below = notch.height + GAP;
   const box =
-    shape === 'expanded' ? { top: below, width: WIDGET.width, height: Math.min(WIDGET.height, geo.window.height - below - 24), borderRadius: 26 }
+    shape === 'expanded' ? { top: below, width: WIDGET.width, height: Math.min(WIDGET.height, geo.window.height - below - 24), borderRadius: 28 }
     : shape === 'active' ? { top: below, width: CARD_W, height: cardH, borderRadius: 24 }
     : hasNotch ? { top: 0, width: notch.width, height: notch.height + (s.stealth ? 0 : 7), borderRadius: '0 0 12px 12px' }   // the notch grows a lip
     : { top: notch.height + 4, width: 64, height: 8, borderRadius: 4 };

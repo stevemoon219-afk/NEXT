@@ -31,13 +31,13 @@ function lastCodeBlock(log) {
   return null;
 }
 
-const SAMPLE = { lang: "js", code: `export class Next {\n  const core = assistant("interaction-core")\n  if (projects.length === 0) {\n    core.listen("voice", "text")\n  }\n  return core\n}` };
 
 export function SnippetCard({ log, accent, onOpen }) {
   const block = useMemo(() => lastCodeBlock(log), [log]);
-  const b = block || SAMPLE;
+  if (!block) return null;                    // only shown once NEXT has actually written code
+  const b = block;
   return (
-    <Card title={block ? `Latest code · ${b.lang || "text"}` : "Project code snippet"} onMore={onOpen} style={{ flex: "0 0 auto", maxHeight: 200 }}>
+    <Card title={`Latest code · ${b.lang || "text"}`} onMore={onOpen} style={{ flex: "0 0 auto", maxHeight: 200 }}>
       <pre style={{ margin: 0, fontFamily: FONT_MONO, fontSize: 11.5, lineHeight: 1.55, color: T.green, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
         {highlight(b.code.split("\n").slice(0, 12).join("\n"), accent)}
       </pre>
@@ -48,14 +48,14 @@ export function SnippetCard({ log, accent, onOpen }) {
 export function SessionCard({ log, onOpen }) {
   const items = log.slice(-6);
   return (
-    <Card title="Session summary" onMore={onOpen} style={{ flex: "1 1 160px" }}>
-      {items.length === 0 && <div style={{ fontSize: 11.5, color: T.textMuted }}>Nothing yet. Speak or type a command to begin.</div>}
+    <Card title="This session" onMore={onOpen} style={{ flex: "1 1 160px" }}>
+      {items.length === 0 && <div style={{ fontSize: 11.5, color: T.textMuted }}>Nothing yet. Say something or type below.</div>}
       {items.map((m, i) => (
         <div key={i} style={{ display: "grid", gridTemplateColumns: "56px 8px 1fr", gap: 8, marginBottom: 9, fontFamily: FONT_UI, fontSize: 11.5, lineHeight: 1.45 }}>
           <span style={{ fontFamily: FONT_MONO, color: T.textSub, fontSize: 10.5 }}>{m.ts ? fmtClock(new Date(m.ts)) : "—"}</span>
-          <span style={{ color: m.role === "user" ? T.blue : T.green }}>•</span>
+          <span style={{ width: 5, height: 5, marginTop: 6, borderRadius: "50%", background: m.role === "user" ? T.textMuted : T.blue }} />
           <span style={{ color: T.text }}>
-            <span style={{ color: T.textSub, fontSize: 10, letterSpacing: "0.08em", marginRight: 6 }}>{m.role === "user" ? "YOU" : "NEXT"}</span>
+            <span style={{ color: T.textSub, marginRight: 6 }}>{m.role === "user" ? "You" : "NEXT"}</span>
             {m.content.replace(/```[\s\S]*?```/g, "[code]").slice(0, 110)}{m.content.length > 110 ? "…" : ""}
           </span>
         </div>
@@ -101,7 +101,7 @@ export function IdeaMapCard({ accent, onOpen }) {
     );
   });
   return (
-    <Card title={g?.nodes?.length ? `Idea mapping · vault (${g.nodes.length} notes)` : "Idea mapping"} onMore={onOpen} style={{ flex: "1 1 190px" }} bodyStyle={{ padding: 6, cursor: "pointer" }}>
+    <Card title={g?.nodes?.length ? `Ideas · ${g.nodes.length} notes` : "Ideas"} onMore={onOpen} style={{ flex: "1 1 190px" }} bodyStyle={{ padding: 6, cursor: "pointer" }}>
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" height="100%" preserveAspectRatio="xMidYMid meet" onClick={onOpen} style={{ display: "block" }}>
         {col(left, 96, "end")}
         {col(right, W - 96, "start")}

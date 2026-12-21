@@ -9,7 +9,8 @@ const ROWS = {
   thinking:  [0,    1,    0,     1.6,   0.20],
   speaking:  [0,    0,    1,     2.2,   0.12],
 };
-export const ACCENT = { idle: '#0ea5e9', listening: '#00ff99', thinking: '#ffaa00', speaking: '#a855f7', error: '#ef4444' };
+// Same colours as the big window (frontend/src/theme.js), so both read as one app.
+export const ACCENT = { idle: '#4f8cff', listening: '#22e39a', thinking: '#ffb547', speaking: '#a86bff', error: '#ff5d6c' };
 
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 

@@ -17,41 +17,37 @@ const TrafficLights = ({ onHide, onMinimize, onToggleMaximize }) => (
   </div>
 );
 
-const IconBtn = ({ name, title, onClick, dot, accent, active }) => (
+const IconBtn = ({ name, title, onClick, accent, active }) => (
     <button onClick={onClick} title={title} style={{ position: "relative", width: 30, height: 30, borderRadius: 8, border: "none", background: active ? rgba(accent, 0.14) : "transparent", color: active ? accent : T.textSub, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
       <Icon name={name} size={18} />
-      {dot && <span style={{ position: "absolute", top: 5, right: 5, width: 5, height: 5, borderRadius: "50%", background: accent, boxShadow: `0 0 6px ${accent}` }} />}
     </button>
   );
 
-export default function TopBar({ accent, status, modeLabel, onSettings, onMemory, onNotifications, right, widget }) {
+export default function TopBar({ accent, status, modeLabel, right, widget }) {
+  const word = status.charAt(0) + status.slice(1).toLowerCase();
   return (
     <div style={{
-      position: "fixed", top: 0, left: 58, right: 0, height: 44, zIndex: 100,
-      background: "rgba(6,9,20,0.7)", backdropFilter: T.blur, borderBottom: `1px solid ${T.borderSub}`,
-      display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 14px 0 16px", fontFamily: FONT_UI,
+      position: "fixed", top: 0, left: 64, right: 0, height: 48, zIndex: 100,
+      display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 16px 0 18px", fontFamily: FONT_UI,
       // In the Electron panel this bar IS the window: drag it to move, buttons opt back out.
       WebkitAppRegion: widget ? "drag" : undefined,
     }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        {widget && <TrafficLights onHide={widget.onHide} onMinimize={widget.onMinimize} onToggleMaximize={widget.onToggleMaximize} />}
-        <span style={{ fontFamily: FONT_HEAD, fontWeight: 700, fontSize: 17, letterSpacing: "0.12em", color: T.text, textShadow: `0 0 18px ${rgba(accent, 0.45)}` }}>NEXT</span>
-        {modeLabel && <span style={{ fontSize: 10, letterSpacing: "0.12em", color: accent, padding: "2px 8px", borderRadius: 4, background: rgba(accent, 0.1), border: `1px solid ${rgba(accent, 0.3)}` }}>{modeLabel.toUpperCase()}</span>}
-        <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 10, letterSpacing: "0.14em", color: T.textSub }}>
-          <span style={{ width: 6, height: 6, borderRadius: "50%", background: accent, boxShadow: `0 0 8px ${accent}`, animation: status !== "STANDBY" ? "n-pulse 1.1s infinite" : "none" }} />{status}
-        </span>
-      </div>
       <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+        {widget && <TrafficLights onHide={widget.onHide} onMinimize={widget.onMinimize} onToggleMaximize={widget.onToggleMaximize} />}
+        <span style={{ fontFamily: FONT_HEAD, fontWeight: 700, fontSize: 15, letterSpacing: "0.16em", color: T.text }}>NEXT</span>
+        <span style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: T.textSub }}>
+          <span style={{ width: 6, height: 6, borderRadius: "50%", background: accent, transition: "background .4s", animation: status !== "STANDBY" ? "n-pulse 1.1s infinite" : "none" }} />{word}
+        </span>
+        {modeLabel && <span style={{ fontSize: 11, color: accent, padding: "2px 9px", borderRadius: 99, background: rgba(accent, 0.12) }}>{modeLabel}</span>}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
         {right}
-        <div style={{ display: "flex", gap: 2, WebkitAppRegion: widget ? "no-drag" : undefined }}>
-          <IconBtn name="user"  title="My Knowledge & Prefs" onClick={onMemory} accent={accent} />
-          <IconBtn name="users" title="Notifications" onClick={onNotifications} dot accent={accent} />
-          <IconBtn name="settings" title="Settings" onClick={onSettings} accent={accent} />
-          {widget && (
+        {widget && (
+          <span style={{ WebkitAppRegion: "no-drag" }}>
             <IconBtn name="pin" title={widget.pinned ? "Always on top — click to unpin" : "Click to keep on top"}
               onClick={widget.onTogglePin} accent={accent} active={widget.pinned} />
-          )}
-        </div>
+          </span>
+        )}
       </div>
     </div>
   );

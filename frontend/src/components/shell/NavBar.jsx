@@ -1,60 +1,37 @@
+import { useRef } from "react";
 import { T, FONT_UI, rgba } from "../../theme";
 import Icon from "./Icon";
 
-const TABS = [
-  { id: "home",     label: "Daily Overview" },
-  { id: "map3d",    label: "Idea Workspace" },
-  { id: "content",  label: "Content Gen" },
-  { id: "insights", label: "Insights" },
-];
-const MAIN = [
-  { id: "home",     icon: "home",     label: "Home" },
-  { id: "canvas",   icon: "canvas",   label: "Canvas" },
-  { id: "content",  icon: "content",  label: "Content Gen" },
-  { id: "insights", icon: "insights", label: "Insights" },
-  { id: "memory",   icon: "memory",   label: "Memory" },
-  { id: "tasks",    icon: "tasks",    label: "Task Assistant" },
-];
-
-/** Bottom navigation: tab strip + six primary destinations + voice / utility controls. */
-export default function NavBar({ active, accent, status, onSelect, utilities = [], onMic, onInterrupt, input }) {
+/** Bottom bar: one place to talk to NEXT (mic + message), with a few view toggles on the right. */
+export default function NavBar({ accent, status, onMic, onInterrupt, value, onChange, onSubmit, busy, utilities = [] }) {
+  const input = useRef(null);
   const speaking = status === "SPEAKING", listening = status === "LISTENING";
-  const micColor = speaking ? T.purple : listening ? T.green : T.textSub;
+  const live = speaking || listening;
   return (
-    <div style={{ position: "fixed", left: 58, right: 0, bottom: 0, zIndex: 90, display: "flex", flexDirection: "column", alignItems: "center", pointerEvents: "none", fontFamily: FONT_UI }}>
-      <div style={{ pointerEvents: "auto", display: "flex", background: "rgba(6,9,20,0.75)", backdropFilter: T.blur, border: `1px solid ${T.borderSub}`, borderBottom: "none", borderRadius: "6px 6px 0 0" }}>
-        {TABS.map(t => {
-          const on = active === t.id;
-          return <button key={t.id} onClick={() => onSelect(t.id)} style={{ padding: "6px 22px", border: "none", borderBottom: `2px solid ${on ? accent : "transparent"}`, background: on ? rgba(accent, 0.08) : "transparent", color: on ? T.text : T.textSub, fontSize: 12, cursor: "pointer", fontFamily: FONT_UI }}>{t.label}</button>;
-        })}
-      </div>
-      <div style={{ pointerEvents: "auto", width: "100%", height: 62, display: "flex", alignItems: "center", justifyContent: "center", gap: 28, background: "rgba(6,9,20,0.85)", backdropFilter: T.blur, borderTop: `1px solid ${T.borderSub}`, position: "relative" }}>
-        {/* left utilities */}
-        <div style={{ position: "absolute", left: 16, display: "flex", alignItems: "center", gap: 6 }}>
-          <button onClick={speaking ? onInterrupt : onMic} title={speaking ? "Interrupt" : listening ? "Stop listening" : "Speak"} style={{ width: 38, height: 38, borderRadius: 10, border: `1px solid ${rgba(micColor === T.textSub ? accent : micColor, 0.45)}`, background: rgba(micColor === T.textSub ? accent : micColor, 0.1), color: micColor === T.textSub ? accent : micColor, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: listening || speaking ? `0 0 16px ${rgba(micColor, 0.4)}` : "none", animation: listening ? "n-pulse 1.2s ease-in-out infinite" : "none" }}>
-            <Icon name={speaking ? "stop" : "mic"} size={18} />
+    <div style={{ position: "fixed", left: 64, right: 0, bottom: 0, height: 72, zIndex: 90, display: "flex", alignItems: "center", justifyContent: "center", padding: "0 16px", pointerEvents: "none", fontFamily: FONT_UI }}>
+      <form onSubmit={e => { e.preventDefault(); if (!busy && value.trim()) onSubmit?.(); }} onClick={() => input.current?.focus()}
+        style={{ pointerEvents: "auto", width: "min(640px, calc(100% - 400px))", minWidth: 260, height: 46, display: "flex", alignItems: "center", gap: 8, padding: "0 6px 0 6px", borderRadius: 23,
+          background: "rgba(14,18,34,0.82)", backdropFilter: T.blur, border: `1px solid ${T.border}`, boxShadow: "0 10px 30px rgba(0,0,0,0.35)", cursor: "text" }}>
+        <button type="button" onClick={e => { e.stopPropagation(); speaking ? onInterrupt() : onMic(); }} title={speaking ? "Stop speaking" : listening ? "Stop listening" : "Speak"}
+          style={{ width: 34, height: 34, borderRadius: "50%", border: "none", flex: "none", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center",
+            background: live ? accent : rgba(accent, 0.14), color: live ? "#05070f" : accent, transition: "background .2s" }}>
+          <Icon name={speaking ? "stop" : "mic"} size={17} stroke={1.9} />
+        </button>
+        <input ref={input} value={value} onChange={e => onChange(e.target.value)} disabled={busy || listening} aria-label="Message NEXT"
+          placeholder={listening ? "Listening…" : busy ? "Working…" : "Ask NEXT anything"}
+          style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", outline: "none", color: T.text, fontFamily: FONT_UI, fontSize: 14, caretColor: accent }} />
+        <button type="submit" disabled={busy || !value.trim()} title="Send" style={{ width: 34, height: 34, borderRadius: "50%", border: "none", flex: "none", display: "flex", alignItems: "center", justifyContent: "center",
+          background: value.trim() && !busy ? T.text : "rgba(255,255,255,0.06)", color: value.trim() && !busy ? "#05070f" : T.textMuted, cursor: value.trim() && !busy ? "pointer" : "default", transition: "background .2s" }}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+        </button>
+      </form>
+      <div style={{ pointerEvents: "auto", position: "absolute", right: 16, display: "flex", gap: 2 }}>
+        {utilities.map(u => (
+          <button key={u.id} onClick={u.onClick} title={u.label} aria-pressed={!!u.active} style={{ width: 32, height: 32, borderRadius: 8, border: "none",
+            background: u.active ? rgba(u.color || accent, 0.14) : "transparent", color: u.active ? (u.color || accent) : T.textMuted, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Icon name={u.icon} size={16} />
           </button>
-          {input}
-        </div>
-        {MAIN.map(m => {
-          const on = active === m.id;
-          return (
-            <button key={m.id} onClick={() => onSelect(m.id)} style={{ width: 84, border: "none", background: "transparent", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: 4, color: on ? accent : T.textSub, fontSize: 10.5, fontFamily: FONT_UI }}>
-              <span style={{ width: 30, height: 30, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "center", background: on ? rgba(accent, 0.14) : "transparent", boxShadow: on ? `0 0 14px ${rgba(accent, 0.35)}` : "none" }}>
-                <Icon name={m.icon} size={19} />
-              </span>
-              {m.label}
-            </button>
-          );
-        })}
-        {/* right utilities */}
-        <div style={{ position: "absolute", right: 16, display: "flex", gap: 4 }}>
-          {utilities.map(u => (
-            <button key={u.id} onClick={u.onClick} title={u.label} style={{ width: 32, height: 32, borderRadius: 8, border: `1px solid ${u.active ? rgba(u.color || accent, 0.5) : "transparent"}`, background: u.active ? rgba(u.color || accent, 0.12) : "transparent", color: u.active ? (u.color || accent) : T.textSub, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <Icon name={u.icon} size={16} />
-            </button>
-          ))}
-        </div>
+        ))}
       </div>
     </div>
   );

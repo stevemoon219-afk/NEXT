@@ -3,20 +3,20 @@
  * Accent shifts with assistant state and active mode (state-aware color system).
  */
 export const FONT_UI   = "'Inter','SF Pro Text',system-ui,sans-serif";
-export const FONT_MONO = "'Share Tech Mono','JetBrains Mono',monospace";
+export const FONT_MONO = "'SF Mono','JetBrains Mono',ui-monospace,Menlo,monospace";
 export const FONT_HEAD = "'Orbitron','Inter',sans-serif";
 
 export const T = {
   bg:        "#04060f",
-  panel:     "rgba(10,14,28,0.55)",
+  panel:     "rgba(12,16,30,0.6)",
   panelHead: "rgba(255,255,255,0.03)",
-  border:    "rgba(140,170,255,0.12)",
+  border:    "rgba(255,255,255,0.07)",
   borderSub: "rgba(255,255,255,0.05)",
   text:      "rgba(232,238,255,0.9)",
   textSub:   "rgba(200,210,240,0.55)",
-  textMuted: "rgba(180,195,235,0.32)",
+  textMuted: "rgba(180,195,235,0.4)",
   blur:      "blur(18px) saturate(150%)",
-  radius:    8,
+  radius:    14,
   green:     "#22e39a",
   blue:      "#4f8cff",
   cyan:      "#22d3ee",

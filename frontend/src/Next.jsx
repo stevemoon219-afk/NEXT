@@ -5,7 +5,6 @@ import WorkspacePanel  from "./components/WorkspacePanel";
 import FieldChat       from "./components/FieldChat";
 import Rail            from "./components/shell/Rail";
 import TopBar          from "./components/shell/TopBar";
-import Banner          from "./components/shell/Banner";
 import NavBar          from "./components/shell/NavBar";
 import Icon            from "./components/shell/Icon";
 import { SnippetCard, SessionCard, IdeaMapCard } from "./components/shell/LeftColumn";
@@ -82,6 +81,8 @@ const DS = {
   blur:      "blur(20px) saturate(160%)",
 };
 
+const HEADLINE = { STANDBY: "How can I help?", LISTENING: "Listening…", PROCESSING: "Thinking…" };
+
 export default function Next() {
   const recogRef = useRef(null);
   const whisperRef = useRef(null);   // active whisper-engine recording session
@@ -149,7 +150,7 @@ export default function Next() {
   const schedule = useSchedule();
   const research = useResearch();
   const [now, setNow] = useState(new Date());
-  const [metrics, setMetrics] = useState({ cpu: 42, mem: 67, net: 88, uptime: 0 });
+  const [metrics, setMetrics] = useState({ uptime: 0 });
 
   const { mode, taskName, rawContent, resetMode, appendContent, startMode } = useMode();
   const { streamMessage, streaming } = useStream();
@@ -214,16 +215,11 @@ export default function Next() {
     return cleanup;
   }, [activated, micAllowed]);
 
-  // Clock + simulated metrics
+  // Clock
   useEffect(() => {
     const t = setInterval(() => {
       setNow(new Date());
-      setMetrics(m => ({
-        cpu: Math.max(5, Math.min(95, m.cpu + (Math.random() - 0.48) * 8)),
-        mem: Math.max(30, Math.min(92, m.mem + (Math.random() - 0.5) * 4)),
-        net: Math.max(10, Math.min(99, m.net + (Math.random() - 0.5) * 12)),
-        uptime: m.uptime + 1,
-      }));
+      setMetrics(m => ({ ...m, uptime: m.uptime + 1 }));
     }, 1000);
     return () => clearInterval(t);
   }, []);
@@ -852,7 +848,7 @@ export default function Next() {
   const contentActive = panelOpen || fieldMode || showWorkspace || showTeachBoard
     || showMap || showBoard || showMindMap;
 
-  const RAIL = 58, TOP = 44, NAV = 92;   // shell geometry (px)
+  const RAIL = 64, TOP = 48, NAV = 72;   // shell geometry (px)
   const accent = accentFor(status, panelOpen ? mode : "normal");
   const accRgb = hexRgb(accent);
   const overlayOpen = showMemory || showSettings;
@@ -878,14 +874,8 @@ export default function Next() {
   };
   const activeNav = showMindMap ? "map3d" : showBoard ? "canvas" : showWorkspace ? "content" : showResearch ? "insights"
     : showMemory ? "memory" : showSchedule ? "tasks" : showSettings ? "settings" : "home";
-  const railActive = ({ content: "content", insights: "insights", settings: "settings" })[activeNav] || "home";
 
-  const compactInput = stageActive && !overlayOpen && (
-    <form onSubmit={e => { e.preventDefault(); if (!busy) sendMessage(inputVal); }} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-      <input value={inputVal} onChange={e => setInputVal(e.target.value)} disabled={busy || status === "LISTENING"} placeholder="command…"
-        style={{ width: 200, padding: "7px 10px", borderRadius: 8, background: "rgba(255,255,255,0.05)", border: `1px solid ${T.border}`, color: T.text, fontFamily: FONT_MONO, fontSize: 11, outline: "none" }} />
-    </form>
-  );
+
 
   return (
     <div style={{
@@ -893,7 +883,7 @@ export default function Next() {
       color: T.text, fontFamily: FONT_UI,
       overflow: "hidden", position: "relative",
       "--acc": accent, "--acc-rgb": accRgb,
-      boxShadow: `inset 0 0 120px ${rgba(accent, 0.12)}`,
+      boxShadow: `inset 0 0 160px ${rgba(accent, 0.06)}`,
       transition: "box-shadow 0.7s ease",
     }}>
       {/* ── Global styles ── */}
@@ -919,7 +909,7 @@ export default function Next() {
       <div style={{ position: "fixed", inset: 0, zIndex: 0, pointerEvents: "none",
         background: `radial-gradient(ellipse 60% 50% at 50% 45%, ${rgba(accent, 0.09)}, transparent 70%), radial-gradient(ellipse 40% 30% at 80% 20%, rgba(120,80,255,0.06), transparent 70%), radial-gradient(ellipse 40% 30% at 20% 80%, rgba(30,120,255,0.05), transparent 70%)`,
         transition: "background 0.8s" }} />
-      <div style={{ position: "fixed", inset: 0, zIndex: 0, pointerEvents: "none", opacity: 0.5,
+      <div style={{ position: "fixed", inset: 0, zIndex: 0, pointerEvents: "none", opacity: 0.3,
         backgroundImage: "radial-gradient(rgba(255,255,255,0.35) 0.6px, transparent 0.8px), radial-gradient(rgba(255,255,255,0.2) 0.5px, transparent 0.7px)",
         backgroundSize: "170px 170px, 90px 90px", backgroundPosition: "0 0, 40px 60px" }} />
 
@@ -936,22 +926,18 @@ export default function Next() {
       {!activated && (
         <div onClick={() => activate(sleeping)} style={{ position:"fixed", inset:0, zIndex:200, cursor:"pointer", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:18, background: sleeping ? "rgba(4,6,15,0.98)" : "rgba(4,6,15,0.96)", transition:"background 0.6s" }}>
           <div style={{ width:72, height:72, borderRadius:"50%", border:`1px solid rgba(255,255,255,${sleeping?0.08:0.2})`, boxShadow:`0 0 40px ${sleeping?rgba(T.blue,0.06):rgba(T.blue,0.18)}`, display:"flex", alignItems:"center", justifyContent:"center", fontSize:28, color: sleeping ? "rgba(255,255,255,0.2)" : "rgba(255,255,255,0.6)", animation: sleeping ? "n-pulse 3s ease-in-out infinite" : "none" }}>{sleeping ? "◌" : "⬡"}</div>
-          <div style={{ fontSize:sleeping?10:13, letterSpacing:"0.45em", color: sleeping ? "rgba(255,255,255,0.25)" : "rgba(255,255,255,0.7)", fontFamily:FONT_HEAD, fontWeight:700 }}>{sleeping ? "NEXT IS SLEEPING" : "INITIALIZE NEXT"}</div>
-          {!sleeping && <div style={{fontSize:7,letterSpacing:"0.25em",color:"rgba(255,255,255,0.18)", fontFamily: FONT_MONO}}>NOT EXACTLY AN XTREME TECHNOLOGIST · v2.1</div>}
-          <div style={{fontSize:7,letterSpacing:"0.18em",color:"rgba(255,255,255,0.12)",marginTop:4, fontFamily: FONT_MONO}}>TAP · OR · CLAP TWICE{sleeping?" TO WAKE":""}</div>
+          <div style={{ fontSize:15, letterSpacing:"0.3em", color: sleeping ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.85)", fontFamily:FONT_HEAD, fontWeight:700 }}>{sleeping ? "NEXT IS SLEEPING" : "NEXT"}</div>
+          <div style={{fontSize:13,color:"rgba(255,255,255,0.4)", fontFamily: FONT_UI}}>{sleeping ? "Tap or clap twice to wake" : "Tap or clap twice to start"}</div>
           {sleeping && <div style={{display:"flex",gap:5,marginTop:4}}>{[0,1,2].map(i=><div key={i} style={{ width:5,height:5,borderRadius:"50%",background:rgba(T.blue,0.25), animation:`n-pulse 2.5s ${i*0.4}s ease-in-out infinite` }}/>)}</div>}
         </div>
       )}
 
       {/* ── Shell chrome ── */}
-      <Rail active={railActive} accent={accent}
-        onSelect={id => navSelect(id === "home" ? "home" : id)}
-        onBoard={() => navSelect("canvas")}
-        onHelp={() => { closeAll(); setShowNews(true); }}
+      <Rail active={activeNav} accent={accent}
+        onSelect={navSelect}
         onPower={() => { if (window.confirm("Shut down the NEXT backend?")) shutdown(); }} />
-      <TopBar accent={accent} status={status} modeLabel={(panelOpen || fieldMode) ? (fieldMode ? "field" : mode) + " mode" : ""}
-        onSettings={() => navSelect("settings")} onMemory={() => navSelect("memory")} onNotifications={() => { closeAll(); setShowNews(true); }}
-        right={<span style={{ display:"flex", gap:14, fontSize:10, color:T.textSub, letterSpacing:"0.1em", fontFamily: FONT_MONO }}><span>{fmtDate(now)}</span><span style={{ color:T.text }}>{fmtTime(now)}</span><span>UP {uptime}</span></span>}
+      <TopBar accent={accent} status={status} modeLabel={(panelOpen || fieldMode) ? (fieldMode ? "Field" : mode.charAt(0).toUpperCase() + mode.slice(1)) + " mode" : ""}
+        right={<span style={{ display:"flex", gap:10, fontSize:12, color:T.textSub, fontVariantNumeric:"tabular-nums" }}><span>{fmtDate(now)}</span><span style={{ color:T.text }}>{fmtTime(now)}</span></span>}
         widget={isElectronWidget ? {
           pinned: widgetPinned,
           onTogglePin: async () => setWidgetPinned(await window.nextDesktop.toggleAlwaysOnTop()),
@@ -962,9 +948,8 @@ export default function Next() {
 
       {/* ── STAGE: banner + three columns ── */}
       <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:NAV, zIndex:5, display:"flex", flexDirection:"column" }}>
-        <Banner accent={accent} status={status} online={online} />
-        <div style={{ flex:1, minHeight:0, display:"grid", gap:14, padding:"0 18px 10px",
-          gridTemplateColumns: (showSidebars && !stageActive) ? "minmax(280px, 400px) minmax(360px, 1fr) minmax(300px, 440px)" : "1fr",
+        <div style={{ flex:1, minHeight:0, display:"grid", gap:12, padding:"6px 16px 8px",
+          gridTemplateColumns: (showSidebars && !stageActive) ? "minmax(240px, 400px) minmax(300px, 1fr) minmax(260px, 440px)" : "1fr",
           transition:"grid-template-columns 0.3s" }}>
 
           {/* Left column */}
@@ -983,8 +968,7 @@ export default function Next() {
             ) : (
               <>
                 <div style={{ position:"absolute", top:"6%", left:0, right:0, textAlign:"center", pointerEvents:"none", zIndex:2 }}>
-                  <div style={{ fontFamily:FONT_UI, fontWeight:600, fontSize:38, letterSpacing:"-0.01em", color:T.text, textShadow:`0 0 30px ${rgba(accent,0.35)}` }}>Next</div>
-                  <div style={{ fontFamily:FONT_UI, fontSize:15, color:T.textSub, marginTop:2 }}>Dynamic Interaction Core <span style={{ color:T.textMuted }}>(v2.1)</span></div>
+                  <div style={{ fontFamily:FONT_UI, fontWeight:500, fontSize:26, letterSpacing:"-0.015em", color:T.text, transition:"opacity .3s", opacity: HEADLINE[status] ? 1 : 0 }}>{HEADLINE[status] || "\u00a0"}</div>
                 </div>
                 <ParticleCore status={status} paused={showMap || showMindMap}/>
               </>
@@ -1012,12 +996,11 @@ export default function Next() {
           {/* Right column */}
           {showSidebars && !stageActive && (
             <div style={{ display:"flex", flexDirection:"column", gap:12, minHeight:0, animation:"n-fadein 0.35s ease-out" }}>
-              <InsightsCard toolLog={toolLog} metrics={metrics} log={log} accent={accent} onOpen={() => navSelect("insights")} />
+              <InsightsCard toolLog={toolLog} log={log} accent={accent} onOpen={() => navSelect("insights")} />
               <TasksCard blocks={schedule.blocks} conflicts={schedule.conflicts} onOpen={() => navSelect("tasks")} onToggle={() => navSelect("tasks")} />
               <ActivityCard toolLog={toolLog} research={research.status} onOpen={() => navSelect("insights")} />
-              <ConsoleCard accent={accent} value={inputVal} onChange={setInputVal} onSubmit={() => !busy && sendMessage(inputVal)}
-                busy={busy} listening={status === "LISTENING"} transcript={transcript} thought={thought} response={response}
-                lastCommand={lastCommand} runInfo={runInfo} onClose={() => setShowSidebars(false)} />
+              <ConsoleCard accent={accent} listening={status === "LISTENING"} transcript={transcript} thought={thought} response={response}
+                lastCommand={lastCommand} runInfo={runInfo} />
             </div>
           )}
         </div>
@@ -1035,12 +1018,11 @@ export default function Next() {
 
       {/* ── Docked orb — assistant anchor while content fills the stage ── */}
       {activated && contentActive && (
-        <div onClick={closeAll} title="Back to the core" style={{ position:"fixed", right:20, bottom: NAV + 14, width: 64, height: 64, borderRadius:"50%",
+        <div onClick={closeAll} title="Back to the core" style={{ position:"fixed", right:20, bottom: NAV + 14, width: 52, height: 52, borderRadius:"50%",
           background:`radial-gradient(circle at 40% 35%, ${rgba(accent,0.16)}, transparent 70%)`, border:`1px solid ${rgba(accent,0.35)}`,
           boxShadow:`0 0 26px ${rgba(accent,0.22)}, inset 0 0 16px ${rgba(accent,0.08)}`, zIndex:40, cursor:"pointer",
-          display:"flex", alignItems:"center", justifyContent:"center", flexDirection:"column", gap:2, animation:"n-pulse 3s ease-in-out infinite", transition:"all 0.3s ease" }}>
+          display:"flex", alignItems:"center", justifyContent:"center", flexDirection:"column", gap:2, transition:"all 0.3s ease" }}>
           <Icon name="logo" size={20} color={accent} />
-          <span style={{ fontSize:6, letterSpacing:"0.18em", color:rgba(accent,0.6), fontFamily:FONT_MONO }}>CORE</span>
         </div>
       )}
 
@@ -1083,8 +1065,8 @@ export default function Next() {
 
       {/* ── Bottom navigation ── */}
       {activated && !offline && (
-        <NavBar active={activeNav} accent={accent} status={status} onSelect={navSelect}
-          onMic={toggleVoice} onInterrupt={interrupt} input={compactInput}
+        <NavBar accent={accent} status={status} onMic={toggleVoice} onInterrupt={interrupt}
+          value={inputVal} onChange={setInputVal} onSubmit={() => sendMessage(inputVal)} busy={busy}
           utilities={[
             { id:"field",    icon:"field", label:"Field chat",      active: fieldMode,     onClick: () => setFieldMode(f => !f) },
             { id:"cc",       icon:"cc",    label:"Captions",        active: captions,      onClick: () => setCaptions(c => !c) },
@@ -1098,8 +1080,8 @@ export default function Next() {
       {offline && (
         <div style={{ position:"fixed", inset:0, zIndex:300, background:T.bg, display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:16 }}>
           <div style={{ width:52, height:52, borderRadius:"50%", border:`1px solid ${rgba(T.red,0.2)}`, display:"flex", alignItems:"center", justifyContent:"center", fontSize:20, color:rgba(T.red,0.4) }}>◌</div>
-          <div style={{ fontFamily:FONT_HEAD, fontWeight:900, fontSize:11, letterSpacing:"0.4em", color:rgba(T.red,0.4) }}>NEXT OFFLINE</div>
-          <div style={{ fontSize:7, letterSpacing:"0.18em", color:"rgba(255,255,255,0.1)", fontFamily:FONT_MONO }}>ALL SYSTEMS TERMINATED · TYPE NEXT TO RESTART</div>
+          <div style={{ fontFamily:FONT_HEAD, fontWeight:700, fontSize:14, letterSpacing:"0.3em", color:rgba(T.red,0.7) }}>NEXT IS OFFLINE</div>
+          <div style={{ fontSize:13, color:"rgba(255,255,255,0.45)", fontFamily:FONT_UI }}>Type NEXT in Terminal to start it again.</div>
         </div>
       )}
     </div>
