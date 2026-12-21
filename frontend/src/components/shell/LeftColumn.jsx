@@ -1,6 +1,6 @@
 import { useMemo, useEffect, useState } from "react";
 import { API } from "../../api";
-import { T, FONT_MONO, FONT_UI, rgba, fmtClock } from "../../theme";
+import { T, FONT_MONO, FONT_UI, rgba } from "../../theme";
 import Card from "./Card";
 
 // ── tiny syntax highlighter (keywords / strings / comments) ─────────────
@@ -48,13 +48,11 @@ export function SnippetCard({ log, accent, onOpen }) {
 export function SessionCard({ log, onOpen }) {
   const items = log.slice(-6);
   return (
-    <Card title="This session" onMore={onOpen} style={{ flex: "1 1 160px" }}>
+    <Card title="This session" onMore={onOpen} style={{ flex: "0 1 auto" }}>
       {items.length === 0 && <div style={{ fontSize: 11.5, color: T.textMuted }}>Nothing yet. Say something or type below.</div>}
       {items.map((m, i) => (
-        <div key={i} style={{ display: "grid", gridTemplateColumns: "56px 8px 1fr", gap: 8, marginBottom: 9, fontFamily: FONT_UI, fontSize: 11.5, lineHeight: 1.45 }}>
-          <span style={{ fontFamily: FONT_MONO, color: T.textSub, fontSize: 10.5 }}>{m.ts ? fmtClock(new Date(m.ts)) : "—"}</span>
-          <span style={{ width: 5, height: 5, marginTop: 6, borderRadius: "50%", background: m.role === "user" ? T.textMuted : T.blue }} />
-          <span style={{ color: T.text }}>
+        <div key={i} style={{ marginBottom: 10, fontFamily: FONT_UI, fontSize: 12.5, lineHeight: 1.5 }}>
+          <span style={{ color: m.role === "user" ? T.textSub : T.text }}>
             <span style={{ color: T.textSub, marginRight: 6 }}>{m.role === "user" ? "You" : "NEXT"}</span>
             {m.content.replace(/```[\s\S]*?```/g, "[code]").slice(0, 110)}{m.content.length > 110 ? "…" : ""}
           </span>

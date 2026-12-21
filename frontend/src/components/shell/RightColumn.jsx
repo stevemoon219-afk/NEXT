@@ -48,7 +48,7 @@ export function TasksCard({ blocks = [], conflicts = [], onOpen, onToggle }) {
   const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
   const toMin = s => { const [h, m] = (s || "0:0").split(":").map(Number); return h * 60 + (m || 0); };
   return (
-    <Card title="Today" onMore={onOpen} style={{ flex: "1 1 120px" }}>
+    <Card title="Today" onMore={onOpen} style={{ flex: "0 1 auto" }}>
       {blocks.length === 0 && <div style={{ fontSize: 11.5, color: T.textMuted, fontFamily: FONT_UI }}>Nothing planned. Ask NEXT to plan your day.</div>}
       {blocks.slice(0, 6).map(b => {
         const done = toMin(b.end) < nowMin, live = !done && toMin(b.start) <= nowMin;
@@ -68,7 +68,7 @@ export function TasksCard({ blocks = [], conflicts = [], onOpen, onToggle }) {
 export function ActivityCard({ toolLog, research, onOpen }) {
   const items = toolLog.slice(0, 6);
   return (
-    <Card title="Activity" onMore={onOpen} style={{ flex: "1 1 120px" }}>
+    <Card title="Activity" onMore={onOpen} style={{ flex: "0 1 auto" }}>
       {research?.status === "active" && <div style={{ fontSize: 11, color: T.purple, marginBottom: 6, fontFamily: FONT_UI }}>◈ Researching: {research.topic} · {research.total_nodes} nodes</div>}
       {items.length === 0 && !research?.topic && <div style={{ fontSize: 11.5, color: T.textMuted, fontFamily: FONT_UI }}>Tool calls, searches and lookups will appear here.</div>}
       {items.map((t, i) => (

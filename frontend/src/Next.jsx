@@ -7,8 +7,8 @@ import Rail            from "./components/shell/Rail";
 import TopBar          from "./components/shell/TopBar";
 import NavBar          from "./components/shell/NavBar";
 import Icon            from "./components/shell/Icon";
-import { SnippetCard, SessionCard, IdeaMapCard } from "./components/shell/LeftColumn";
-import { InsightsCard, TasksCard, ActivityCard, ConsoleCard } from "./components/shell/RightColumn";
+import { SnippetCard, SessionCard } from "./components/shell/LeftColumn";
+import { TasksCard, ActivityCard } from "./components/shell/RightColumn";
 import MemoryPanel     from "./components/MemoryPanel";
 import SettingsPanel   from "./components/SettingsPanel";
 import { T, FONT_UI, FONT_MONO, FONT_HEAD, accentFor, hexRgb, rgba } from "./theme";
@@ -883,8 +883,6 @@ export default function Next() {
       color: T.text, fontFamily: FONT_UI,
       overflow: "hidden", position: "relative",
       "--acc": accent, "--acc-rgb": accRgb,
-      boxShadow: `inset 0 0 160px ${rgba(accent, 0.06)}`,
-      transition: "box-shadow 0.7s ease",
     }}>
       {/* ── Global styles ── */}
       <style>{`
@@ -904,14 +902,6 @@ export default function Next() {
         button:hover:not(:disabled) { filter: brightness(1.2); }
         select option { background: #0a0e1c; }
       `}</style>
-
-      {/* Star field + nebula wash behind everything (cheap: static gradients) */}
-      <div style={{ position: "fixed", inset: 0, zIndex: 0, pointerEvents: "none",
-        background: `radial-gradient(ellipse 60% 50% at 50% 45%, ${rgba(accent, 0.09)}, transparent 70%), radial-gradient(ellipse 40% 30% at 80% 20%, rgba(120,80,255,0.06), transparent 70%), radial-gradient(ellipse 40% 30% at 20% 80%, rgba(30,120,255,0.05), transparent 70%)`,
-        transition: "background 0.8s" }} />
-      <div style={{ position: "fixed", inset: 0, zIndex: 0, pointerEvents: "none", opacity: 0.3,
-        backgroundImage: "radial-gradient(rgba(255,255,255,0.35) 0.6px, transparent 0.8px), radial-gradient(rgba(255,255,255,0.2) 0.5px, transparent 0.7px)",
-        backgroundSize: "170px 170px, 90px 90px", backgroundPosition: "0 0, 40px 60px" }} />
 
       {/* Watch-mode border + label */}
       {watching && (
@@ -957,7 +947,6 @@ export default function Next() {
             <div style={{ display:"flex", flexDirection:"column", gap:12, minHeight:0, animation:"n-fadein 0.35s ease-out" }}>
               <SnippetCard log={log} accent={accent} onOpen={() => navSelect("content")} />
               <SessionCard log={log} onOpen={() => setFieldMode(true)} />
-              <IdeaMapCard accent={accent} onOpen={() => navSelect("map3d")} />
             </div>
           )}
 
@@ -969,6 +958,9 @@ export default function Next() {
               <>
                 <div style={{ position:"absolute", top:"6%", left:0, right:0, textAlign:"center", pointerEvents:"none", zIndex:2 }}>
                   <div style={{ fontFamily:FONT_UI, fontWeight:500, fontSize:26, letterSpacing:"-0.015em", color:T.text, transition:"opacity .3s", opacity: HEADLINE[status] ? 1 : 0 }}>{HEADLINE[status] || "\u00a0"}</div>
+                  {thought && (status === "PROCESSING" || streaming) && (
+                    <div style={{ margin:"10px auto 0", maxWidth:420, fontSize:12.5, lineHeight:1.5, color:T.textMuted, display:"-webkit-box", WebkitLineClamp:3, WebkitBoxOrient:"vertical", overflow:"hidden" }}>{thought.slice(-300)}</div>
+                  )}
                 </div>
                 <ParticleCore status={status} paused={showMap || showMindMap}/>
               </>
@@ -996,23 +988,19 @@ export default function Next() {
           {/* Right column */}
           {showSidebars && !stageActive && (
             <div style={{ display:"flex", flexDirection:"column", gap:12, minHeight:0, animation:"n-fadein 0.35s ease-out" }}>
-              <InsightsCard toolLog={toolLog} log={log} accent={accent} onOpen={() => navSelect("insights")} />
               <TasksCard blocks={schedule.blocks} conflicts={schedule.conflicts} onOpen={() => navSelect("tasks")} onToggle={() => navSelect("tasks")} />
               <ActivityCard toolLog={toolLog} research={research.status} onOpen={() => navSelect("insights")} />
-              <ConsoleCard accent={accent} listening={status === "LISTENING"} transcript={transcript} thought={thought} response={response}
-                lastCommand={lastCommand} runInfo={runInfo} />
             </div>
           )}
         </div>
       </div>
 
-      {/* Think-out-loud line — visible whenever the console isn't (panels / focus mode) */}
-      {thought && (status === "PROCESSING" || streaming) && (stageActive || !showSidebars) && (
-        <div style={{ position:"fixed", top:TOP + 8, left:"50%", transform:"translateX(-50%)", zIndex:95, maxWidth:"min(720px, 70vw)", padding:"6px 12px",
-          background:"rgba(6,9,20,0.8)", border:`1px solid ${rgba(T.orange,0.3)}`, backdropFilter:"blur(8px)", borderRadius:6,
-          fontFamily:FONT_MONO, fontSize:10, letterSpacing:"0.04em", lineHeight:1.5, color:rgba(T.orange,0.85), whiteSpace:"pre-wrap", pointerEvents:"none", animation:"n-fadein 0.25s ease-out" }}>
-          <span style={{ opacity:0.6, letterSpacing:"0.2em" }}>◈ THINKING{runInfo?.effort ? ` · ${runInfo.effort.toUpperCase()}` : ""}{runInfo?.mode && runInfo.mode !== "normal" ? ` · ${runInfo.mode.toUpperCase()}` : ""}</span>
-          {"\n"}{thought.slice(-320)}
+      {/* Think-out-loud: one quiet line under the top bar while NEXT reasons */}
+      {thought && (status === "PROCESSING" || streaming) && stageActive && (
+        <div style={{ position:"fixed", top:TOP + 4, left:"50%", transform:"translateX(-50%)", zIndex:95, maxWidth:"min(640px, 60vw)",
+          fontFamily:FONT_UI, fontSize:12.5, lineHeight:1.5, color:T.textMuted, textAlign:"center", pointerEvents:"none",
+          display:"-webkit-box", WebkitLineClamp:2, WebkitBoxOrient:"vertical", overflow:"hidden", animation:"n-fadein 0.25s ease-out" }}>
+          {thought.slice(-240)}
         </div>
       )}
 
