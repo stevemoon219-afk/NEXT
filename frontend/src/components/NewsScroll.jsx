@@ -4,6 +4,11 @@
  */
 import { useState, useEffect, useRef } from "react";
 import { API } from "../api";
+import { T, FONT_UI } from "../theme";
+import { Button, IconButton } from "./shell/ui";
+
+// Feeds send titles with HTML entities ("AT&amp;T"); show them as plain text.
+const unescape = t => { const d = document.createElement("textarea"); d.innerHTML = t || ""; return d.value; };
 
 export default function NewsScroll({ onClose }) {
   const [items, setItems]       = useState([]);
@@ -28,8 +33,8 @@ export default function NewsScroll({ onClose }) {
   };
   const onDragMove = e => {
     const d = dragRef.current; if (!d) return;
-    const x = Math.min(Math.max(58, e.clientX - d.dx), window.innerWidth - d.w);
-    const y = Math.min(Math.max(44, e.clientY - d.dy), window.innerHeight - 60);
+    const x = Math.min(Math.max(64, e.clientX - d.dx), window.innerWidth - d.w);
+    const y = Math.min(Math.max(48, e.clientY - d.dy), window.innerHeight - 60);
     setPos({ x, y });
   };
   const onDragEnd = e => {
@@ -46,7 +51,7 @@ export default function NewsScroll({ onClose }) {
       try {
         const r = await fetch(`${API}/news`);
         const d = await r.json();
-        setItems(d.items || []);
+        setItems((d.items || []).map(i => ({ ...i, title: unescape(i.title), summary: unescape(i.summary) })));
       } catch {}
       setLoading(false);
     })();
@@ -60,13 +65,6 @@ export default function NewsScroll({ onClose }) {
     return () => clearInterval(tickerRef.current);
   }, [items.length]);
 
-  const SOURCE_COLORS = {
-    "Hacker News":  "#f59e0b",
-    "Ars Technica": "#ef4444",
-    "Wired":        "#0ea5e9",
-    "BBC Tech":     "#dc2626",
-    "The Verge":    "#a855f7",
-  };
 
   const current = items[tickerIdx];
 
@@ -75,90 +73,40 @@ export default function NewsScroll({ onClose }) {
       // Default: centered over the core just under the banner. Drag the ticker bar to move it
       // anywhere (position remembered); double-click the bar to snap back.
       position: "fixed", zIndex: 62,
-      ...(pos ? { top: pos.y, left: pos.x, transform: "none" } : { top: 96, left: "calc(50% + 29px)", transform: "translateX(-50%)" }),
-      width: "min(640px, calc(100vw - 58px - 2 * 445px))", minWidth: 400,
-      borderRadius: 10, overflow: "hidden",
-      border: "1px solid rgba(245,158,11,0.22)",
-      boxShadow: "0 12px 40px rgba(0,0,0,0.45)",
+      ...(pos ? { top: pos.y, left: pos.x, transform: "none" } : { top: 96, left: "calc(50% + 32px)", transform: "translateX(-50%)" }),
+      width: "min(640px, calc(100vw - 64px - 2 * 445px))", minWidth: 400,
+      borderRadius: T.radius, overflow: "hidden", fontFamily: FONT_UI,
+      background: "rgba(12,16,30,0.92)", backdropFilter: T.blur,
+      border: `1px solid ${T.border}`,
+      boxShadow: "0 18px 50px rgba(0,0,0,0.45)",
       animation: "n-fadein 0.25s ease-out",
     }}>
-      {/* Ticker bar — drag handle */}
+      {/* Headline bar — drag handle */}
       <div onPointerDown={onDragStart} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}
         onDoubleClick={resetPos} title="Drag to move · double-click to reset" style={{
         display: "flex", alignItems: "center", gap: 10,
-        padding: "6px 16px", cursor: dragging ? "grabbing" : "grab", userSelect: "none", touchAction: "none",
-        backdropFilter: "blur(20px) saturate(180%)",
-        background: "rgba(3,8,23,0.85)",
-        borderBottom: "1px solid rgba(245,158,11,0.2)",
+        padding: "8px 8px 8px 16px", cursor: dragging ? "grabbing" : "grab", userSelect: "none", touchAction: "none",
+        borderBottom: expanded ? `1px solid ${T.borderSub}` : "none",
       }}>
-        <span style={{ fontSize: 7, letterSpacing: "0.2em", color: "#f59e0b",
-          fontFamily: "monospace", flexShrink: 0 }}>◈ LIVE FEED</span>
-
-        {loading ? (
-          <span style={{ fontSize: 8, color: "rgba(245,158,11,0.4)", fontFamily: "monospace" }}>
-            FETCHING…
-          </span>
-        ) : current ? (
-          <div style={{ flex: 1, overflow: "hidden", display: "flex", gap: 8, alignItems: "center" }}>
-            <span style={{
-              fontSize: 8, color: SOURCE_COLORS[current.source] || "#f59e0b",
-              fontFamily: "monospace", flexShrink: 0, letterSpacing: "0.1em",
-            }}>[{current.source}]</span>
-            <span style={{
-              fontSize: 9, color: "rgba(255,255,255,0.75)", fontFamily: "monospace",
-              whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-            }}>{current.title}</span>
-          </div>
-        ) : (
-          <span style={{ fontSize: 8, color: "rgba(245,158,11,0.4)", fontFamily: "monospace" }}>
-            NO FEED DATA
-          </span>
-        )}
-
-        <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-          <button onClick={() => setExpanded(e => !e)} style={smBtn}>
-            {expanded ? "COLLAPSE" : "EXPAND"}
-          </button>
-          <button onClick={onClose} style={{
-            width: 16, height: 16, borderRadius: "50%",
-            background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.3)",
-            color: "rgba(239,68,68,0.6)", cursor: "pointer", fontSize: 7,
-            display: "flex", alignItems: "center", justifyContent: "center",
-          }}>✕</button>
+        <span style={{ fontSize: 13, fontWeight: 500, color: T.text, flexShrink: 0 }}>News</span>
+        <div style={{ flex: 1, overflow: "hidden", display: "flex", gap: 8, alignItems: "baseline", fontSize: 13 }}>
+          {loading ? <span style={{ color: T.textMuted }}>Loading…</span>
+            : current ? (<>
+              <span style={{ fontSize: 11.5, color: T.textSub, flexShrink: 0 }}>{current.source}</span>
+              <span style={{ color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{current.title}</span>
+            </>) : <span style={{ color: T.textMuted }}>No news right now.</span>}
         </div>
+        <Button onClick={() => setExpanded(e => !e)} style={{ padding: "4px 10px", fontSize: 12, flexShrink: 0 }}>{expanded ? "Less" : "More"}</Button>
+        <IconButton icon="close" title="Close" onClick={onClose} />
       </div>
 
-      {/* Expanded full feed */}
       {expanded && (
-        <div style={{
-          maxHeight: 360, overflowY: "auto",
-          backdropFilter: "blur(20px) saturate(180%)",
-          background: "rgba(3,8,23,0.92)",
-          borderBottom: "1px solid rgba(245,158,11,0.15)",
-        }}>
+        <div style={{ maxHeight: 380, overflowY: "auto" }}>
           {items.map((item, i) => (
-            <div key={i} style={{
-              padding: "10px 16px",
-              borderBottom: "1px solid rgba(245,158,11,0.07)",
-              display: "flex", gap: 12, alignItems: "flex-start",
-            }}>
-              <span style={{
-                fontSize: 7, color: SOURCE_COLORS[item.source] || "#f59e0b",
-                fontFamily: "monospace", flexShrink: 0, paddingTop: 2,
-                letterSpacing: "0.08em",
-              }}>{item.source}</span>
-              <div>
-                <div style={{ fontSize: 10, color: "rgba(255,255,255,0.85)",
-                  fontFamily: "monospace", lineHeight: 1.4, marginBottom: 3 }}>
-                  {item.title}
-                </div>
-                {item.summary && (
-                  <div style={{ fontSize: 8, color: "rgba(255,255,255,0.4)",
-                    fontFamily: "monospace", lineHeight: 1.4 }}>
-                    {item.summary.slice(0, 120)}
-                  </div>
-                )}
-              </div>
+            <div key={i} style={{ padding: "11px 16px", borderBottom: i < items.length - 1 ? `1px solid ${T.borderSub}` : "none" }}>
+              <div style={{ fontSize: 11.5, color: T.textSub, marginBottom: 3 }}>{item.source}</div>
+              <div style={{ fontSize: 13.5, color: T.text, lineHeight: 1.45 }}>{item.title}</div>
+              {item.summary && <div style={{ fontSize: 12.5, color: T.textSub, lineHeight: 1.45, marginTop: 3 }}>{item.summary.length > 140 ? item.summary.slice(0, 140).trimEnd() + "…" : item.summary}</div>}
             </div>
           ))}
         </div>
@@ -166,9 +114,3 @@ export default function NewsScroll({ onClose }) {
     </div>
   );
 }
-
-const smBtn = {
-  fontSize: 7, letterSpacing: "0.12em", background: "none", cursor: "pointer",
-  border: "1px solid rgba(245,158,11,0.25)", color: "rgba(245,158,11,0.6)",
-  padding: "2px 7px", borderRadius: 2, fontFamily: "monospace",
-};

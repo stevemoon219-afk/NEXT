@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import Prism from "prismjs";
+import { T, FONT_UI, FONT_MONO, rgba } from "../theme";
+import { Button, IconButton } from "./shell/ui";
 import "prismjs/components/prism-javascript";
 import "prismjs/components/prism-markup";
 import "prismjs/components/prism-css";
@@ -10,14 +12,14 @@ import "prismjs/components/prism-jsx";
 const PRISM_THEME = `
 .token.keyword { color: #c084fc; }
 .token.string { color: #86efac; }
-.token.comment { color: rgba(14,165,233,0.4); font-style: italic; }
+.token.comment { color: rgba(180,195,235,0.4); font-style: italic; }
 .token.function { color: #38bdf8; }
 .token.number { color: #fb923c; }
 .token.operator { color: #f0abfc; }
 .token.tag { color: #f87171; }
 .token.attr-name { color: #fbbf24; }
 .token.attr-value { color: #86efac; }
-.token.punctuation { color: rgba(14,165,233,0.6); }
+.token.punctuation { color: rgba(200,210,240,0.55); }
 .token.class-name { color: #67e8f9; }
 .token.property { color: #38bdf8; }
 `;
@@ -68,51 +70,48 @@ ReactDOM.createRoot(document.getElementById('root')).render(el);
 }
 
 function CodeView({ blocks, rawContent }) {
-  const copyRef = useRef({});
+  const [copied, setCopied] = useState(-1);
 
   // Prose fallback — when content was routed here but contains no code blocks
   if (blocks.length === 0 && rawContent) {
     return (
-      <div style={{ height: "100%", overflowY: "auto", padding: "16px 20px" }}>
-        <pre style={{
-          margin: 0, fontSize: 12, lineHeight: 1.8,
-          color: "rgba(255,255,255,0.78)",
-          fontFamily: "'Share Tech Mono',monospace",
-          whiteSpace: "pre-wrap", wordBreak: "break-word",
-        }}>{rawContent}</pre>
+      <div style={{ height: "100%", overflowY: "auto", padding: "20px 24px" }}>
+        <div style={{ maxWidth: 760, fontSize: 14, lineHeight: 1.7, color: T.text, fontFamily: FONT_UI, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{rawContent}</div>
       </div>
     );
   }
 
   return (
-    <div style={{ height: "100%", overflowY: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 12 }}>
+    <div style={{ height: "100%", overflowY: "auto", padding: 16, display: "flex", flexDirection: "column", gap: 14 }}>
       <style>{PRISM_THEME}</style>
       {blocks.map((b, i) => {
         const grammar = Prism.languages[b.lang] || Prism.languages.markup;
         const html = grammar ? Prism.highlight(b.code, grammar, b.lang) : b.code;
         return (
-          <div key={i} style={{ background: "rgba(0,0,0,0.3)", border: "1px solid rgba(14,165,233,0.15)", borderRadius: 4, overflow: "hidden" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 12px", borderBottom: "1px solid rgba(14,165,233,0.1)", background: "rgba(14,165,233,0.04)" }}>
-              <span style={{ fontSize: 8, letterSpacing: "0.2em", color: "rgba(14,165,233,0.5)" }}>{b.lang.toUpperCase()}</span>
-              <button onClick={() => { navigator.clipboard.writeText(b.code); copyRef.current[i] = true; }} style={{ fontSize: 7, letterSpacing: "0.15em", background: "none", border: "1px solid rgba(14,165,233,0.2)", color: "rgba(14,165,233,0.6)", cursor: "pointer", padding: "2px 8px", borderRadius: 2 }}>COPY</button>
+          <div key={i} style={{ background: "rgba(255,255,255,0.03)", border: `1px solid ${T.border}`, borderRadius: 12, overflow: "hidden" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 8px 6px 14px", borderBottom: `1px solid ${T.borderSub}` }}>
+              <span style={{ fontSize: 11.5, color: T.textSub, fontFamily: FONT_UI }}>{b.lang}</span>
+              <Button onClick={() => { navigator.clipboard.writeText(b.code); setCopied(i); setTimeout(() => setCopied(-1), 1500); }} style={{ padding: "4px 10px", fontSize: 11.5 }}>{copied === i ? "Copied" : "Copy"}</Button>
             </div>
-            <pre style={{ margin: 0, padding: "12px 14px", overflowX: "auto", fontSize: 11, lineHeight: 1.65, fontFamily: "'Share Tech Mono',monospace", color: "rgba(200,230,255,0.85)" }}>
+            <pre style={{ margin: 0, padding: "12px 14px", overflowX: "auto", fontSize: 12, lineHeight: 1.65, fontFamily: FONT_MONO, color: "rgba(220,228,250,0.9)" }}>
               <code dangerouslySetInnerHTML={{ __html: html }} />
             </pre>
           </div>
         );
       })}
-      {blocks.length === 0 && (
-        <div style={{ fontSize: 9, color: "rgba(14,165,233,0.3)", letterSpacing: "0.15em", padding: 12 }}>AWAITING CODE GENERATION…</div>
-      )}
+      {blocks.length === 0 && <div style={{ fontSize: 13, color: T.textMuted, padding: 12, fontFamily: FONT_UI }}>Waiting for code…</div>}
     </div>
   );
 }
 
+const Tab = ({ id, label, tab, setTab }) => (
+  <button onClick={() => setTab(id)} aria-pressed={tab === id} style={{ padding: "5px 12px", borderRadius: 8, border: "none", cursor: "pointer", fontFamily: FONT_UI, fontSize: 12.5,
+    background: tab === id ? "rgba(255,255,255,0.08)" : "transparent", color: tab === id ? T.text : T.textSub }}>{label}</button>
+);
+
 export default function WorkspacePanel({ rawContent, taskName, streaming, onClose, standalone = false }) {
   const [tab, setTab] = useState("preview");
   const [progress, setProgress] = useState(0);
-  const [copied, setCopied] = useState(false);
   const progressRef = useRef(null);
 
   const blocks = useMemo(() => parseCodeBlocks(rawContent), [rawContent]);
@@ -149,69 +148,35 @@ export default function WorkspacePanel({ rawContent, taskName, streaming, onClos
     }
   }, [rawContent, taskName, standalone]);
 
-  const TABS = ["PREVIEW", "CODE"];
-  const tabStyle = (t) => ({
-    padding: "4px 14px", fontSize: 8, letterSpacing: "0.2em", cursor: "pointer",
-    border: "none", background: "none", color: tab === t ? "#0ea5e9" : "rgba(14,165,233,0.35)",
-    borderBottom: tab === t ? "1.5px solid #0ea5e9" : "1.5px solid transparent",
-    fontFamily: "'Orbitron',monospace", fontWeight: tab === t ? 700 : 400,
-    transition: "all 0.15s",
-  });
-
   return (
     <div style={{
-      display: "flex", flexDirection: "column", height: "100%",
-      background: "#030817", border: standalone ? "none" : "1px solid rgba(14,165,233,0.2)",
-      boxShadow: "inset 0 0 40px rgba(14,165,233,0.03), -4px 0 24px rgba(14,165,233,0.06)",
+      display: "flex", flexDirection: "column", height: "100%", fontFamily: FONT_UI, overflow: "hidden",
+      background: "#0a0d1a", border: standalone ? "none" : `1px solid ${T.border}`, borderRadius: standalone ? 0 : T.radius,
     }}>
-      {/* Header */}
-      <div style={{ flexShrink: 0, borderBottom: "1px solid rgba(14,165,233,0.12)", background: "rgba(14,165,233,0.03)" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "6px 12px 0" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: 7, letterSpacing: "0.25em", color: "rgba(14,165,233,0.5)" }}>◈ NEXT WORKSPACE</span>
-            {taskName && <span style={{ fontSize: 8, color: "rgba(14,165,233,0.7)", letterSpacing: "0.1em" }}>{taskName}</span>}
+      <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 10, padding: "10px 10px 10px 16px", borderBottom: `1px solid ${T.borderSub}`, position: "relative" }}>
+        <span style={{ fontSize: 13, fontWeight: 500, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "40%" }}>{taskName || "Workspace"}</span>
+        <div style={{ display: "flex", gap: 2, marginLeft: 8 }}><Tab id="preview" label="Preview" tab={tab} setTab={setTab} /><Tab id="code" label="Code" tab={tab} setTab={setTab} /></div>
+        <div style={{ flex: 1 }} />
+        {!standalone && (
+          <>
+            <Button onClick={() => window.open("/workspace", "_blank")} style={{ padding: "5px 11px" }}>Pop out</Button>
+            <IconButton icon="close" title="Close" onClick={onClose} />
+          </>
+        )}
+        {streaming && (
+          <div style={{ position: "absolute", left: 0, right: 0, bottom: -1, height: 2 }}>
+            <div style={{ height: "100%", background: rgba(T.green, 0.8), width: `${progress}%`, transition: "width 0.3s" }} />
           </div>
-          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            {!standalone && (
-              <>
-                <button onClick={() => { window.open("/workspace", "_blank"); }} style={{ fontSize: 7, letterSpacing: "0.15em", background: "none", border: "1px solid rgba(14,165,233,0.2)", color: "rgba(14,165,233,0.5)", cursor: "pointer", padding: "3px 8px", borderRadius: 2, fontFamily: "monospace" }}>POP OUT</button>
-                <button onClick={onClose} style={{ width: 18, height: 18, borderRadius: "50%", background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.3)", color: "rgba(239,68,68,0.6)", cursor: "pointer", fontSize: 9, display: "flex", alignItems: "center", justifyContent: "center" }}>✕</button>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Progress bar */}
-        <div style={{ height: 2, background: "rgba(14,165,233,0.08)", margin: "6px 0 0" }}>
-          <div style={{ height: "100%", background: "#0ea5e9", width: `${progress}%`, transition: "width 0.3s", boxShadow: "0 0 8px #0ea5e9" }} />
-        </div>
-
-        {/* Tabs */}
-        <div style={{ display: "flex", paddingLeft: 8 }}>
-          {TABS.map(t => <button key={t} style={tabStyle(t)} onClick={() => setTab(t)}>{t}</button>)}
-        </div>
+        )}
       </div>
 
-      {/* Content */}
       <div style={{ flex: 1, overflow: "hidden" }}>
         {tab === "preview" && (
           previewHtml ? (
-            <iframe
-              srcDoc={previewHtml}
-              sandbox="allow-scripts"
-              style={{ width: "100%", height: "100%", border: "none" }}
-              title="preview"
-            />
+            <iframe srcDoc={previewHtml} sandbox="allow-scripts" style={{ width: "100%", height: "100%", border: "none", background: "#fff" }} title="preview" />
           ) : (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", flexDirection: "column", gap: 10 }}>
-              <span style={{ fontSize: 9, color: "rgba(14,165,233,0.3)", letterSpacing: "0.15em" }}>
-                {streaming ? "GENERATING…" : blocks.length > 0 ? "SWITCH TO CODE TAB TO VIEW" : "NO PREVIEW AVAILABLE"}
-              </span>
-              {streaming && (
-                <div style={{ display: "flex", gap: 4 }}>
-                  {[0,1,2].map(i => <div key={i} style={{ width: 6, height: 6, borderRadius: "50%", background: "#0ea5e9", animation: `n-pulse 1s ${i * 0.2}s infinite` }} />)}
-                </div>
-              )}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%", fontSize: 13.5, color: T.textMuted, textAlign: "center", padding: 24 }}>
+              {streaming ? "Building…" : blocks.length > 0 ? "Nothing to preview. Open the Code tab." : "Ask NEXT to build something, like \u201cbuild me a timer\u201d, and it shows up here."}
             </div>
           )
         )}
