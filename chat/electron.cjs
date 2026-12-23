@@ -7,6 +7,7 @@
  *   Panel  — the desktop HUD. Opens only when asked for: "Open NEXT" in the menu-bar menu,
  *            the global hotkey, or the typed/spoken command. Never at launch or on a tray click.
  *   Full   — the original full-size window, reachable from the tray menu.
+ *   Cursors — click-through overlay drawing each working agent's arrow (electron/cursors).
  *
  * Menu-bar icon, stealth mode and global shortcuts live in electron/stealth.
  * The HUD loads from http://localhost:8000 (FastAPI); the island ships inside the app, so it
@@ -18,6 +19,7 @@ const path = require('path');
 const fs   = require('fs');
 const { createNotch }   = require('./electron/notch/index.cjs');
 const { createStealth } = require('./electron/stealth/index.cjs');
+const { createCursors } = require('./electron/cursors/index.cjs');
 
 const IS_DEV     = process.env.NODE_ENV === 'development';
 const BACKEND    = IS_DEV ? 'http://localhost:5175' : 'http://localhost:8000';
@@ -41,6 +43,7 @@ function saveState(patch) {
 
 let notch       = null;
 let stealth     = null;
+let cursors     = null;   // agent cursors drawn while NEXT controls the Mac
 let quitting    = false;   // lets the panel really close on Quit instead of just hiding
 let panelWin     = null;
 let fullWin      = null;
@@ -289,11 +292,13 @@ if (!gotLock) {
 
     stealth.start();
     notch.start();
+    cursors = createCursors({ backendUrl: BACKEND });
+    cursors.start();
     try { app.setLoginItemSettings({ openAtLogin: state.launchAtLogin }); } catch { /* unsigned dev build — unavailable until packaged */ }
     if (!globalShortcut.register(HOTKEY, togglePanel)) console.warn(`[NEXT] hotkey ${HOTKEY} is taken`);
   });
 
   app.on('before-quit', () => { quitting = true; });
-  app.on('will-quit', () => { stealth?.destroy(); notch?.destroy(); globalShortcut.unregisterAll(); });
+  app.on('will-quit', () => { stealth?.destroy(); notch?.destroy(); cursors?.destroy(); globalShortcut.unregisterAll(); });
   app.on('window-all-closed', () => { /* menu-bar app: stay resident when panel/full window close */ });
 }

@@ -42,7 +42,7 @@ CORS_ORIGINS   = ["*"] if "*" in _extra_origins else DEV_ORIGINS + _extra_origin
 _AUTH_TOKEN  = os.getenv("NEXT_AUTH_TOKEN", "")
 _AUTH_PATHS  = ("/tts", "/config", "/modes", "/vault",
     "/chat", "/stt", "/upload", "/memory",
-    "/schedule", "/news", "/research", "/screenshot", "/shutdown", "/api",
+    "/schedule", "/news", "/research", "/screenshot", "/shutdown", "/api", "/agents",
 )
 
 class _AuthMiddleware(BaseHTTPMiddleware):
@@ -331,6 +331,25 @@ async def get_news(force: bool = False):
 
 
 # ── WebSocket for real-time research/schedule pushes ──────────────────────────
+
+# ── Agent cursors — the Electron overlay long-polls this ──────────────────────
+
+@app.get("/agents/cursors")
+async def agent_cursors(since: int = -1):
+    """Cursor positions (macOS points) and colours of working agents. Waits up to 20 s for a change."""
+    import asyncio
+    import computer
+    if since == computer.cursors.version:
+        return await asyncio.to_thread(computer.cursors.wait, since, 20.0)
+    return computer.cursors.snapshot()
+
+
+@app.get("/agents/status")
+async def agent_status():
+    import computer
+    return {"permissions": computer.permissions(), "mouse": computer.mouse.holder(),
+            "cursors": computer.cursors.snapshot()["cursors"]}
+
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):

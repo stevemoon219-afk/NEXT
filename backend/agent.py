@@ -20,6 +20,7 @@ import anthropic
 
 import config
 import tools as T
+import computer as C
 
 _client = None
 
@@ -30,6 +31,8 @@ def _async_client():
     return _client
 
 _PLACEHOLDERS = ("assistant_name", "callsign", "honorific", "user_name")
+CONTROL_PROMPT_PATH = T.SYSTEM_PROMPT_PATH.parent / "prompts" / "computer_control.md"
+KEEP_SCREENSHOTS    = 3      # older screenshots in the loop are replaced by a note, to save tokens
 
 
 def _fill(text: str, cfg: dict) -> str:
@@ -50,6 +53,8 @@ def system_blocks(intent: str, cfg: dict) -> list[dict]:
     mem = T.memory_text()
     if mem.strip():
         extra.append("LONG-TERM MEMORY (facts you have stored):\n" + mem.strip())
+    if cfg.get("computer_control", True) and CONTROL_PROMPT_PATH.exists():
+        extra.append(_fill(CONTROL_PROMPT_PATH.read_text(), cfg))
     mode = T.mode_text(intent)
     if mode:
         extra.append(_fill(mode, cfg))
@@ -61,8 +66,8 @@ def system_blocks(intent: str, cfg: dict) -> list[dict]:
     return blocks
 
 
-def tool_list(cfg: dict) -> list[dict]:
-    disabled = list(cfg.get("disabled_tools", []))
+def tool_list(cfg: dict, extra_disabled=()) -> list[dict]:
+    disabled = list(cfg.get("disabled_tools", [])) + list(extra_disabled)
     specs = []
     if cfg.get("server_web_tools", True):
         n = int(cfg.get("web_search_max_uses", 5))
@@ -97,20 +102,59 @@ def settings_for(cfg: dict, intent: str) -> dict:
     }
 
 
-def _request_kwargs(cfg: dict, intent: str, messages: list) -> dict:
+def _request_kwargs(cfg: dict, intent: str, messages: list, system=None, extra_disabled=()) -> dict:
     st = settings_for(cfg, intent)
     return dict(
         model=st["model"],
         max_tokens=st["max_tokens"],
-        system=system_blocks(intent, cfg),
-        tools=tool_list(cfg),
+        system=system or system_blocks(intent, cfg),
+        tools=tool_list(cfg, extra_disabled),
         messages=messages,
         thinking={"type": "adaptive", "display": st["thinking_display"]},
         output_config={"effort": st["effort"]},
     )
 
 
+def _tool_result(block, out) -> dict:
+    """tool_result for one call; a computer.ToolImage becomes an image plus its caption."""
+    if getattr(out, "is_tool_image", False):
+        return {"type": "tool_result", "tool_use_id": block.id, "content": out.content()}
+    return {"type": "tool_result", "tool_use_id": block.id,
+            "content": str(out), "is_error": str(out).startswith("Tool error")}
+
+
+def _prune_screenshots(messages: list, keep: int = KEEP_SCREENSHOTS):
+    """Keep only the newest `keep` screenshots that tools returned in this loop."""
+    seen = 0
+    for m in reversed(messages):
+        if m["role"] != "user" or not isinstance(m["content"], list):
+            continue
+        for part in m["content"]:
+            if part.get("type") != "tool_result" or not isinstance(part.get("content"), list):
+                continue
+            if any(c.get("type") == "image" for c in part["content"]):
+                seen += 1
+                if seen > keep:
+                    part["content"] = [c for c in part["content"] if c.get("type") != "image"] + \
+                                      [{"type": "text", "text": "(older screenshot removed)"}]
+
+
+def _round_limit(st: dict, cfg: dict, ctl) -> int:
+    if ctl.active:      # computer tasks take many small look-act-verify steps
+        return max(st["max_rounds"], int(cfg.get("computer_max_rounds", 40)))
+    return st["max_rounds"]
+
+
 async def run(message: str, screens: list[str], history: list[dict], intent: str = "normal"):
+    ctl = C.begin_run(message)
+    try:
+        async for ev in _run(message, screens, history, intent, ctl):
+            yield ev
+    finally:
+        ctl.finish()
+
+
+async def _run(message: str, screens: list[str], history: list[dict], intent: str, ctl):
     cfg      = config.get()
     intent   = intent or cfg.get("default_mode", "normal")
     messages = [{"role": m["role"], "content": m["content"]} for m in history]
@@ -126,8 +170,8 @@ async def run(message: str, screens: list[str], history: list[dict], intent: str
 
     while True:
         rounds += 1
-        if rounds > st["max_rounds"]:
-            yield {"type": "error", "error": f"Tool loop exceeded {st['max_rounds']} rounds."}
+        if rounds > _round_limit(st, cfg, ctl):
+            yield {"type": "error", "error": f"Tool loop exceeded {_round_limit(st, cfg, ctl)} rounds."}
             break
         try:
             async with _async_client().messages.stream(**_request_kwargs(cfg, intent, messages)) as stream:
@@ -179,9 +223,9 @@ async def run(message: str, screens: list[str], history: list[dict], intent: str
             if b.name == "search_image" and str(out).startswith("http"):
                 media = str(out)
                 yield {"type": "media", "url": media}
-            results.append({"type": "tool_result", "tool_use_id": b.id,
-                            "content": str(out), "is_error": str(out).startswith("Tool error")})
+            results.append(_tool_result(b, out))
         messages.append({"role": "user", "content": results})
+        _prune_screenshots(messages)
         if full_text and not full_text.endswith("\n"):
             full_text += "\n"
 
@@ -199,3 +243,38 @@ async def complete(message: str, screens: list[str], history: list[dict], intent
             final["reply"] = final["reply"] or f"Error: {ev['error']}"
             final["error"] = ev["error"]
     return final
+
+
+WORKER_PREFACE = """You are Agent {n} of {count}, working for Agent 1 on Steve's Mac. Agent 1 gave you one task.
+Do only that task, then reply with a short report of what you did and what you saw, including anything
+that failed. You can't ask Steve anything: if the task needs his input, a password or an action that
+needs his approval, stop and say so in your report. Only one agent can hold the mouse and keyboard;
+if a tool says another agent has it, work in the background (shell, AppleScript) or try again later.
+Never touch a file or window another agent is working on."""
+
+
+async def run_worker(n: int, count: int, task: str) -> str:
+    """A helper agent's loop (no streaming, no sub-agents). Returns its final report."""
+    cfg = config.get()
+    st  = settings_for(cfg, "normal")
+    system = system_blocks("normal", cfg) + [{"type": "text", "text": WORKER_PREFACE.format(n=n, count=count)}]
+    messages = [{"role": "user", "content": f"Task from Agent 1: {task}"}]
+    limit = max(st["max_rounds"], int(cfg.get("computer_max_rounds", 40)))
+    text = ""
+    for _ in range(limit):
+        response = await _async_client().messages.create(
+            **_request_kwargs(cfg, "normal", messages, system=system, extra_disabled=C.WORKER_ONLY_TOOLS_OFF))
+        text = "".join(b.text for b in response.content if b.type == "text").strip() or text
+        if response.stop_reason == "pause_turn":
+            messages.append({"role": "assistant", "content": response.content})
+            continue
+        if response.stop_reason != "tool_use":
+            return text or "(no report)"
+        messages.append({"role": "assistant", "content": response.content})
+        results = []
+        for b in response.content:
+            if b.type == "tool_use":
+                results.append(_tool_result(b, await T.execute(b.name, b.input)))
+        messages.append({"role": "user", "content": results})
+        _prune_screenshots(messages)
+    return (text + "\n" if text else "") + f"Stopped after {limit} steps without finishing."

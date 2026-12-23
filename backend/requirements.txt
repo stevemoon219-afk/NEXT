@@ -9,5 +9,8 @@ python-multipart
 Pillow
 ddgs
 openai-whisper
+# Computer control (screen, mouse, keyboard): macOS's own Quartz and Accessibility APIs.
+pyobjc-framework-Quartz; sys_platform == "darwin"
+pyobjc-framework-ApplicationServices; sys_platform == "darwin"
 # Optional — barcode/QR decode:
 # pyzbar

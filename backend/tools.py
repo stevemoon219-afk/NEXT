@@ -86,7 +86,9 @@ async def execute(name: str, inputs: dict) -> str:
             out = await entry["fn"](**kwargs)
         else:
             out = await asyncio.to_thread(entry["fn"], **kwargs)
-        return out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str)
+        if isinstance(out, str) or getattr(out, "is_tool_image", False):
+            return out                  # computer.ToolImage carries a screenshot back to the model
+        return json.dumps(out, ensure_ascii=False, default=str)
     except Exception as e:
         return f"Tool error ({name}): {e}"
 
@@ -496,6 +498,8 @@ def _load_extensions() -> list[str]:
         except Exception as e:
             print(f"[tools_ext] failed to load {f.name}: {e}")
     return loaded
+
+import computer  # noqa: E402,F401  registers the screen, mouse, keyboard and agent tools
 
 EXTENSIONS = _load_extensions()
 
