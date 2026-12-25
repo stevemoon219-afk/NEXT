@@ -12,3 +12,59 @@ export function timeLeft(expires, now) {
 
 /** Approvals wait at least this long before “Allow once” works, so a click already on its way can't hit it. */
 export const ARM_MS = 700;
+
+// ── Placement (docs/overlay-spec.md section 5) ──────────────────────────────
+export const GAP = 12, EDGE = 16;
+const hits = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+const overlap = (a, b) => Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]))
+  * Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+/**
+ * Where a bubble goes. Everything is [x, y, width, height] in window coordinates.
+ * Right of the target, then left, below, above; the first that stays on the display and covers
+ * neither the target nor anything in `avoid`. If none does, the nearest free space, joined to the
+ * target by a line. `prefer` is the side it's on now, so it doesn't jump while its text grows.
+ */
+export function place({ target, size: [w, h], area, avoid = [], prefer }) {
+  const left = area[0] + EDGE, top = area[1] + EDGE;
+  const right = Math.max(left, area[0] + area[2] - EDGE - w), bottom = Math.max(top, area[1] + area[3] - EDGE - h);
+  const free = (x, y) => !avoid.some(a => hits([x, y, w, h], a));
+  if (!target) {                                  // nothing to point at: bottom centre, or the first free corner
+    const spots = [[(left + right) / 2, bottom], [right, bottom], [left, bottom], [right, top], [left, top]];
+    const [x, y] = spots.find(s => free(...s)) || spots[0];
+    return { x, y, side: 'none' };
+  }
+  const [tx, ty, tw, th] = target;
+  const cx = clamp(tx + tw / 2 - w / 2, left, right), cy = clamp(ty + th / 2 - h / 2, top, bottom);
+  const sides = {
+    right: [tx + tw + GAP, cy], left: [tx - GAP - w, cy], below: [cx, ty + th + GAP], above: [cx, ty - GAP - h],
+  };
+  const fits = ([x, y]) => x >= left && x <= right && y >= top && y <= bottom && free(x, y);
+  // The tail has to reach: a clamped bubble can end up entirely past a target at the screen's edge.
+  const touches = (side, [x, y]) => side === 'right' || side === 'left' ? y < ty + th && y + h > ty : x < tx + tw && x + w > tx;
+  for (const side of [prefer, 'right', 'left', 'below', 'above']) {
+    if (sides[side] && fits(sides[side]) && touches(side, sides[side])) return { x: sides[side][0], y: sides[side][1], side };
+  }
+  let best = null;
+  for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) {
+    const x = left + (right - left) * i / 8, y = top + (bottom - top) * j / 8, box = [x, y, w, h];
+    const covered = overlap(box, target) + avoid.reduce((s, a) => s + overlap(box, a), 0) * 4;
+    const cost = covered * 1000 + Math.hypot(x + w / 2 - tx - tw / 2, y + h / 2 - ty - th / 2);
+    if (!best || cost < best.cost) best = { x, y, side: 'line', cost };
+  }
+  return { x: best.x, y: best.y, side: 'line' };
+}
+
+/** Distance of the tail along its edge, pointing at the middle of the target. */
+export function tailAt(p, [w, h], [tx, ty, tw, th]) {
+  return p.side === 'right' || p.side === 'left' ? clamp(ty + th / 2 - p.y, 20, h - 20) : clamp(tx + tw / 2 - p.x, 20, w - 20);
+}
+/** The connecting line, from the bubble's edge to the target's edge. */
+export function lineFor(p, [w, h], [tx, ty, tw, th]) {
+  const bx = p.x + w / 2, by = p.y + h / 2, cx = tx + tw / 2, cy = ty + th / 2;
+  const edge = (ox, oy, hw, hh, dx, dy) => { const s = Math.min(hw / (Math.abs(dx) || 1e-6), hh / (Math.abs(dy) || 1e-6), 1); return [ox + dx * s, oy + dy * s]; };
+  return [...edge(bx, by, w / 2, h / 2, cx - bx, cy - by), ...edge(cx, cy, tw / 2, th / 2, bx - cx, by - cy)];
+}
+/** A rectangle from two corners, in any order. */
+export const rectOf = (a, b) => [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(a.x - b.x), Math.abs(a.y - b.y)];

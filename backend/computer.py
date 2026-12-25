@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 
 import approvals
+import ax
 import overlay
 from tools import run_child, tool
 
@@ -569,6 +570,17 @@ def _screen_action(fn):
         mouse.last = time.monotonic()
 
 
+def _not_private(app: str):
+    """Refuse to read an app Steve excluded, or a private browser window."""
+    wins = [w for w in ax.windows() if w["layer"] == 0]
+    front = probe.front_app() if not app else ""
+    for w in wins:
+        a = ax.app_of(w["pid"])
+        if (app and app.lower() in (a["name"].lower(), w["owner"].lower())) or (a["bundle"] and f"({a['bundle']})" in front):
+            if ax.excluded(a) or ax.PRIVATE_WINDOW.search(w["title"]):
+                raise ControlError("This app or window is private. NEXT doesn't read it.")
+
+
 def _guard(fn):
     try:
         return fn()
@@ -623,7 +635,7 @@ def screenshot():
                 r = subprocess.run(["screencapture", "-x", "-m", "-t", "png", path], capture_output=True, timeout=10)
             if r.returncode != 0:
                 raise ControlError("screencapture failed: " + r.stderr.decode(errors="replace")[:200])
-            img = Image.open(path).convert("RGB")
+            img = ax.mask_private(Image.open(path).convert("RGB"), ax.display_area(1))
         finally:
             Path(path).unlink(missing_ok=True)
         w_pt, h_pt = screen_points()
@@ -769,6 +781,7 @@ def ui_elements(app: str = "", limit: int = 120):
     def go():
         _need_count()
         _need("accessibility")
+        _not_private(app)
         data = json.loads(_osa_js(_UI_TREE, app or "", str(int(limit)), timeout=25))
         s = shot_scale()
         lines = [f"{data.get('app', '')}: {len(data['elements'])} elements (centre x,y in screenshot px)"]

@@ -27,6 +27,7 @@ import news_pipeline as news
 import vault
 import approvals
 import commands
+import explain
 import overlay
 from origin_guard import OriginGuard, DEV_ORIGINS
 
@@ -97,7 +98,10 @@ app.add_middleware(_AuthMiddleware)
 app.add_middleware(OriginGuard, api_paths=(*_AUTH_PATHS, "/health", "/ws"), extra_origins=_extra_origins)
 app.include_router(commands.router)      # /api/mode
 app.include_router(overlay.router)       # /api/overlay
+app.include_router(explain.router)       # /api/explain
 app.include_router(approvals.router)     # /api/approvals, /api/control
+
+app.router.on_startup.append(explain.start_hover)
 
 db = MemoryDB()
 
@@ -164,7 +168,7 @@ def _history() -> list[dict]:
 @app.post("/chat")
 async def chat(req: ChatReq, request: Request):
     """Non-streaming, tool-capable. Same shape as before: reply / tools / media."""
-    if (done := commands.handle(req.message)):
+    if (done := commands.handle(req.message, request.state.remote, bool(req.images))):
         return done                      # instant command: no LLM, nothing saved
     result = await agent.complete(req.message, req.all_screens(), _history(), req.intent, request.state.remote)
     if result.get("reply"):
@@ -175,7 +179,7 @@ async def chat(req: ChatReq, request: Request):
 @app.post("/chat/stream")
 async def chat_stream(req: ChatReq, request: Request):
     """SSE stream. Events: text | tool | media | done | error."""
-    command = commands.handle(req.message)   # instant command: no LLM, nothing saved
+    command = commands.handle(req.message, request.state.remote, bool(req.images))   # instant command: no LLM, nothing saved
     history = [] if command else _history()
 
     async def generate():
@@ -212,6 +216,7 @@ def _display_count() -> int:
 
 def _capture_display(display_id: int) -> str | None:
     from PIL import Image
+    import ax
     path = f"/tmp/next_screen_{display_id}.png"
     try:
         r = subprocess.run(["screencapture", "-x", "-t", "png", "-D", str(display_id), path],
@@ -219,6 +224,7 @@ def _capture_display(display_id: int) -> str | None:
         if r.returncode != 0:
             return None
         img = Image.open(path).convert("RGB")
+        img = ax.mask_private(img, ax.display_area(display_id))
     finally:
         Path(path).unlink(missing_ok=True)
     # Cap width at 1280px — keeps base64 well under Claude's 10 MB image limit

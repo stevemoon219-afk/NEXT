@@ -90,3 +90,6 @@ textarea:focus-visible { outline: 0 }
 @media (prefers-reduced-motion: reduce) {
   .island, .island.active.error, .island > *, .lip, .strip { transition-duration: .01s; animation: none }
 }
+
+/* A picture of the screen is on its way to the model. Shown in stealth too: privacy comes first. */
+.eye { position: absolute; display: flex; padding: 0 4px; color: #ffb547; background: rgba(12, 16, 30, .8); border-radius: 8px; pointer-events: none; }

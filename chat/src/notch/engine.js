@@ -8,6 +8,7 @@ import {
 } from './logic.js';
 
 const NAME_HINT = 'I heard you. Start with “Next” so I know it’s for me.';
+const TOUR_WORDS = /^\s*(next|(next[\s,.]+)?(next( one| stop)?|(go )?back|(stop|end|close) the tour))[\s.!]*$/i;
 const OFFLINE = "NEXT's backend isn't running.";
 
 export function createEngine({ bridge, api, audio, timing = {} }) {
@@ -15,7 +16,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
 
   let snap = {
     state: 'idle', expanded: false, stealth: false, handsFree: false, owner: 'notch',
-    caption: '', answer: '', notice: '', beat: null, confirm: null, turns: [], mirror: null,
+    caption: '', answer: '', notice: '', beat: null, confirm: null, turns: [], mirror: null, looking: false,
   };
   const live = { level: 0, mirror: 0 };   // read every frame by the canvas; never triggers a render
   const subs = new Set();
@@ -26,6 +27,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
   let cardTimer, beatTimer, historyTimer, keepCard = false;
   let lastSaid = '', quietAt = 0;
   let handsTimer, handsFails = 0;         // reopening the mic after it was lost
+  let touring = false;                    // a guided tour is open: "next" is an answer, not our name
   let hintUntil = 0;                      // always listening: until then, say once why speech was ignored
   let followUntil = 0;                    // always listening: until then, no need to say "Next" again
 
@@ -214,7 +216,8 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
           const text = await api.transcribe(blob, signal).catch(() => '');
           if (signal.aborted) return;
           handsFails = 0;
-          const request = text && !isEcho(text, lastSaid) ? wakeRequest(text) ?? (follow ? text : null) : null;
+          const step = touring && TOUR_WORDS.test(text) ? text : null;
+          const request = step ?? (text && !isEcho(text, lastSaid) ? wakeRequest(text) ?? (follow ? text : null) : null);
           if (request === null) {
             if (text && !isEcho(text, lastSaid) && Date.now() < hintUntil) { hintUntil = 0; note(NAME_HINT); }
             continue;
@@ -309,6 +312,9 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
     bridge.onQuickHide(quickHide),
     bridge.onHudMirror(onMirror),
     bridge.onNotice?.(n => { stop(); clearCard(); set({ confirm: null }); fail(String(n?.text || '')); }),
+    bridge.onLooking?.(({ on }) => set({ looking: !!on })),
+    bridge.onTour?.(({ on }) => { touring = !!on; }),
+    bridge.onSay?.(({ text }) => { if (snap.state === 'idle' && !snap.stealth) { go('submit'); say(String(text), begin()); } }),
     bridge.onVoiceOwner(({ owner }) => {
       const lost = snap.owner === 'notch' && owner !== 'notch';
       set({ owner });

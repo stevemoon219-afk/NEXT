@@ -50,6 +50,9 @@ contextBridge.exposeInMainWorld('nextNotch', {
   onQuickHide:    on('notch:quick-hide'),
   onHudMirror:    on('hud:mirror'),
   onNotice:       on('notch:notice'),
+  onLooking:      on('notch:looking'),
+  onTour:         on('notch:tour'),
+  onSay:          on('notch:say'),
   setInteractive: v => ipcRenderer.send('notch:interactive', { interactive: !!v }),
   setFocus:       v => ipcRenderer.send('notch:focusable', { focus: !!v }),
   reportActivity: send('notch:activity'),
@@ -61,4 +64,6 @@ contextBridge.exposeInMainWorld('nextOverlay', {
   onFailed:       on('overlay:failed'),
   setInteractive: v => ipcRenderer.send('overlay:interactive', { interactive: !!v }),
   act:            send('overlay:action'),
+  painted:        send('overlay:painted'),
+  region:         send('overlay:region'),
 });

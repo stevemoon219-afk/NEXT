@@ -40,6 +40,14 @@ DEFAULTS: dict = {
     "web_search_max_uses":  5,
     "disabled_tools":       [],         # tool names to hide from the model
 
+    # ── Bubbles (docs/overlay-spec.md section 5) ─────────────────────────────
+    "bubble_model":     None,           # None: use "model". A faster one makes bubbles appear sooner
+    "hover_teaching":   False,          # hold Option and keep the pointer still
+    "bubble_speak":     False,          # read bubbles aloud
+    # Never read, pictured or explained: app names, bundle IDs, or websites such as "kbstar.com"
+    "excluded_apps":    ["com.apple.Passwords", "com.apple.keychainaccess", "1Password", "Bitwarden", "LastPass",
+                         "Dashlane", "Keeper Password Manager", "Enpass", "KeePassXC"],
+
     # ── Voice ────────────────────────────────────────────────────────────────
     "tts_engine":       "kokoro",     # kokoro (local) | edge (Microsoft neural voices; also used as fallback)
     "tts_voice":        "bm_daniel",

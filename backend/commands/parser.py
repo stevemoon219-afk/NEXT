@@ -23,6 +23,12 @@ _GRAMMAR = [
                        rf"|turn off {_STEALTH}|turn {_STEALTH} off"
                        rf"|(?:exit|leave|disable|deactivate|stop) {_STEALTH}"),
     ("hud", True,  rf"(?:open|show|bring up) {_HUD}"),
+    ("explain", True, r"what is this|whats this|explain this|what am i pointing at"),
+    ("tour",    True, r"teach me this screen|show me around|how do i use this app"),
+    ("tutor",   True, r"open (?:the )?(?:tutor|big bubble)"),
+    ("hover",   True,  r"hover teaching on|turn (?:on hover teaching|hover teaching on)"),
+    ("hover",   False, r"hover teaching (?:off|of)|turn (?:off hover teaching|hover teaching off)"),
+    ("clear",   True, r"(?:clear|close) (?:the |all )?bubbles?"),
     ("hud", False, rf"(?:hide|close) {_HUD}"),       # not "close next": that shuts NEXT down
 ]
 _GRAMMAR = [(c, v, re.compile(p)) for c, v, p in _GRAMMAR]
@@ -54,8 +60,20 @@ def _strip(text: str, words, lead: bool) -> str:
             return text
 
 
+_STEPS = {"next": "next", "next one": "next", "next stop": "next", "continue": "next", "keep going": "next",
+          "back": "back", "go back": "back", "previous": "back",
+          "stop": "close", "stop the tour": "close", "end the tour": "close", "close the tour": "close"}
+
+
+def tour_step(text: str) -> str | None:
+    """During a guided tour: "next", "back" or "close"."""
+    said = _strip(_normalise(text or ""), _TRAIL, lead=False)
+    return _STEPS.get(said) or _STEPS.get(_strip(said, _names(), lead=True))
+
+
 def match(text: str) -> dict | None:
-    """{"command": "stealth"|"hud", "value": bool}, or None if this is ordinary chat."""
+    """{"command": "stealth"|"hud"|"explain"|"tour"|"tutor"|"hover"|"clear", "value": bool}, or None
+    if this is ordinary chat."""
     if not text or len(text) > 120:
         return None
     names = _names()

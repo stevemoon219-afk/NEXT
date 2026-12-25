@@ -10,7 +10,7 @@ function setup(t, over = {}) {
   const sub = n => cb => { on[n] = cb; return () => {}; };
   const bridge = {
     onMode: sub('mode'), onSettings: sub('settings'), onSummon: sub('summon'), onQuickHide: sub('hide'),
-    onHudMirror: sub('mirror'), onNotice: sub('notice'), onVoiceOwner: sub('owner'),
+    onHudMirror: sub('mirror'), onNotice: sub('notice'), onVoiceOwner: sub('owner'), onTour: sub('tour'), onSay: sub('say'), onLooking: sub('look'),
     getMode: async () => ({ stealth: !!over.stealth, handsFree: false }), getVoiceOwner: async () => ({ owner: over.owner || 'notch' }),
     setFocus: v => log.push(`focus:${v}`), setInteractive() {}, reportActivity: a => log.push(`act:${a.state}`),
     setStealth: async v => { log.push(`main:${v}`); },
@@ -177,4 +177,16 @@ test('always listening says once why speech without the name was ignored', async
   await x.e.send('hello'); await tick(60);
   assert.equal(n, 2); assert.equal(hints.length, 1);
   assert.deepEqual(x.log.filter(l => l.startsWith('chat')), ['chat:hello']);
+});
+test('during a tour "next" is an answer, not our name', async t => {
+  const heard = ['Next.', 'so I told them no', 'go back']; let n = 0;
+  const x = setup(t, { timing: { followMs: 0 }, api: { transcribe: async () => heard.shift() ?? '', chat: async b => { x.log.push(`chat:${b.message}`); return { type: 'done', reply: '', command: { command: 'tour', value: true } }; } },
+    audio: { record: async () => null, async *utterances(sig) { if (n++ < 3) yield {}; await new Promise(r => sig.aborted ? r() : sig.addEventListener('abort', r)); } } });
+  await tick(); x.on.tour({ on: true }); x.on.settings({ handsFree: true }); await tick(80);
+  assert.deepEqual(x.log.filter(l => l.startsWith('chat')), ['chat:Next.']);
+});
+test('a bubble is read aloud, but not in stealth', async t => {
+  const x = setup(t); await tick();
+  x.on.say({ text: 'It is a slope.' }); await tick(); assert.deepEqual(x.spoke(), ['tts:It is a slope.']); assert.equal(x.s().state, 'idle');
+  x.on.mode({ stealth: true }); x.on.say({ text: 'Again.' }); await tick(); assert.equal(x.spoke().length, 1);
 });

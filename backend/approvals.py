@@ -22,6 +22,7 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+import config
 import overlay
 from policy import ASK, Decision
 
@@ -235,4 +236,5 @@ async def control_resume():
 
 @router.get("/api/control/heartbeat")
 async def heartbeat():
-    return {"pid": os.getpid(), "stopped": stop.stopped, "boot": BOOT}
+    return {"pid": os.getpid(), "stopped": stop.stopped, "boot": BOOT,
+            "hover": bool(config.get().get("hover_teaching"))}

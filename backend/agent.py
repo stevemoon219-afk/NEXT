@@ -20,6 +20,7 @@ import anthropic
 
 import approvals
 import config
+import overlay
 import tools as T
 import computer as C
 
@@ -125,6 +126,13 @@ def _tool_result(block, out) -> dict:
             "content": str(out), "is_error": str(out).startswith("Tool error")}
 
 
+def _has_picture(messages: list) -> bool:
+    """True if this request sends a picture (a screenshot, or a photo Steve attached)."""
+    parts = [p for m in messages if isinstance(m["content"], list) for p in m["content"] if isinstance(p, dict)]
+    inner = [c for p in parts if isinstance(p.get("content"), list) for c in p["content"] if isinstance(c, dict)]
+    return any(p.get("type") == "image" for p in parts + inner)
+
+
 def _prune_screenshots(messages: list, keep: int = KEEP_SCREENSHOTS):
     """Keep only the newest `keep` screenshots that tools returned in this loop."""
     seen = 0
@@ -182,23 +190,24 @@ async def _run(message: str, screens: list[str], history: list[dict], intent: st
             yield {"type": "error", "error": f"Tool loop exceeded {_round_limit(st, cfg, ctl)} rounds."}
             break
         try:
-            async with _async_client().messages.stream(**_request_kwargs(cfg, intent, messages)) as stream:
-                async for event in stream:
+            with overlay.looking() if _has_picture(messages) else overlay.nothing():
+                async with _async_client().messages.stream(**_request_kwargs(cfg, intent, messages)) as stream:
+                    async for event in stream:
+                        if ctl.halted:
+                            break
+                        if event.type == "content_block_delta" and event.delta.type == "text_delta":
+                            full_text += event.delta.text
+                            yield {"type": "text", "text": event.delta.text}
+                        elif event.type == "content_block_delta" and event.delta.type == "thinking_delta" and event.delta.thinking:
+                            thinking += event.delta.thinking
+                            yield {"type": "thinking", "text": event.delta.thinking}
+                        elif event.type == "content_block_stop" and thinking and not thinking.endswith("\n"):
+                            thinking += "\n"
+                        elif event.type == "content_block_start" and event.content_block.type == "server_tool_use":
+                            yield {"type": "tool", "tool": event.content_block.name, "input": "", "out": "(server-side)"}
                     if ctl.halted:
-                        break
-                    if event.type == "content_block_delta" and event.delta.type == "text_delta":
-                        full_text += event.delta.text
-                        yield {"type": "text", "text": event.delta.text}
-                    elif event.type == "content_block_delta" and event.delta.type == "thinking_delta" and event.delta.thinking:
-                        thinking += event.delta.thinking
-                        yield {"type": "thinking", "text": event.delta.thinking}
-                    elif event.type == "content_block_stop" and thinking and not thinking.endswith("\n"):
-                        thinking += "\n"
-                    elif event.type == "content_block_start" and event.content_block.type == "server_tool_use":
-                        yield {"type": "tool", "tool": event.content_block.name, "input": "", "out": "(server-side)"}
-                if ctl.halted:
-                    continue
-                response = await stream.get_final_message()
+                        continue
+                    response = await stream.get_final_message()
         except anthropic.APIStatusError as e:
             yield {"type": "error", "error": f"API error {e.status_code}: {e.message}"}
             return
@@ -277,8 +286,9 @@ async def run_worker(n: int, count: int, task: str) -> str:
     for _ in range(limit):
         if C.current_state().halted:
             return (text + "\n" if text else "") + STOPPED
-        response = await _async_client().messages.create(
-            **_request_kwargs(cfg, "normal", messages, system=system, extra_disabled=C.WORKER_ONLY_TOOLS_OFF))
+        with overlay.looking() if _has_picture(messages) else overlay.nothing():
+            response = await _async_client().messages.create(
+                **_request_kwargs(cfg, "normal", messages, system=system, extra_disabled=C.WORKER_ONLY_TOOLS_OFF))
         text = "".join(b.text for b in response.content if b.type == "text").strip() or text
         if response.stop_reason == "pause_turn":
             messages.append({"role": "assistant", "content": response.content})

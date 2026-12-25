@@ -8,7 +8,7 @@ const pretty = a => a
   .replace(/Control|Ctrl/gi, '⌃').replace(/Option|Alt/gi, '⌥').replace(/Shift/gi, '⇧')
   .replace(/\+/g, '');
 
-/** getModel() => { stealth, handsFree, hotkeys: {stealth, summon, quickHide, listen, stop}, failed, extras } */
+/** getModel() => { stealth, handsFree, hotkeys: {stealth, summon, quickHide, listen, explain, stop}, hover, failed, extras } */
 function createTray({ iconDir, getModel, actions }) {
   const load = name => {
     const img = nativeImage.createFromPath(path.join(iconDir, name));   // picks up the @2x file itself
@@ -29,6 +29,10 @@ function createTray({ iconDir, getModel, actions }) {
       { id: 'open-hud', label: 'Open NEXT', click: actions.openHud },
       { id: 'summon', label: 'Ask NEXT', ...key(m.hotkeys.summon), click: actions.summon },
       { id: 'hands-free', label: 'Always Listening', type: 'checkbox', checked: m.handsFree, ...key(m.hotkeys.listen), click: actions.toggleHandsFree },
+      { type: 'separator' },
+      { id: 'explain', label: 'Explain What I’m Pointing At', ...key(m.hotkeys.explain), click: actions.explain },
+      { id: 'hover', label: 'Hover Teaching (hold ⌥)', type: 'checkbox', checked: m.hover, click: actions.toggleHover },
+      { type: 'separator' },
       { id: 'stop', label: 'Stop Everything', ...key(m.hotkeys.stop), click: actions.stop },
       ...(m.failed.length ? [{ type: 'separator' }] : []),
       ...m.failed.map(f => ({ label: `Hotkey unavailable: ${pretty(f.accelerator)} (${f.label})`, enabled: false })),

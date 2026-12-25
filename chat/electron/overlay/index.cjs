@@ -4,19 +4,30 @@
  * bundle. Items come from the backend (GET /api/overlay, long-polled). The windows never take
  * keyboard focus, and clicks pass through except while the pointer is over a bubble.
  */
-const { BrowserWindow, ipcMain, screen } = require('electron');
+const { BrowserWindow, globalShortcut, ipcMain, screen } = require('electron');
 
 const DISPLAY_EVENTS = ['display-added', 'display-removed', 'display-metrics-changed'];
 const RETRY_MS = 3000;
+const DOUBLE_MS = 500;                        // the hotkey twice within this: draw a box
+const REGION_MS = 20000;                      // the box tool never stays open longer than this
+const HIDDEN_KINDS = new Set(['capture', 'look']);
+// Plain keys are taken only while a tour or the box tool is open.
+const KEYS = {
+  teach: { 'Control+Option+Up': 'deeper', 'Control+Option+Down': 'simpler', 'Control+Option+Escape': 'close' },
+  tour:  { Right: 'next', Left: 'back', Escape: 'close' },
+};
 const HIDE_PAINT_MS = 40;                     // two frames: enough for the hidden bubbles to leave the screen
 const SHOWN_IN_STEALTH = new Set(['lock']);   // docs/overlay-spec.md section 5
 // The backend only takes approvals from the app, which it knows by its user agent.
 const HEADERS = { 'Content-Type': 'application/json', 'User-Agent': `NEXT Electron/${process.versions.electron}` };
 
-function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({}), log = console.warn }) {
+function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({}), log = console.warn,
+  onLooking = () => {}, onTour = () => {}, onSpeak = () => {}, onNotice = () => {} }) {
   const wins = new Map();                     // display id -> { win, ready, crashed }
   const placed = new Map();                   // item id -> display id, for items that don't name one
   let data = { version: -1, state: {} };
+  let region = null, regionTimer = null, lastPress = 0;   // region: display id while Steve draws a box
+  let keysFor = null, keys = [], looking = false, touring = false, spoken = '';
   let stopped = false, paused = false, abort = null, wake = null;
 
   const alive = e => !!e && !e.win.isDestroyed();
@@ -32,20 +43,80 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
     const items = Object.values(data.state || {});
     const capturing = items.filter(i => i.kind === 'capture');
     const stealth = !!getMode().stealth;
-    const visible = items.filter(i => i.kind !== 'capture' && (!stealth || SHOWN_IN_STEALTH.has(i.kind)));
+    const visible = items.filter(i => !HIDDEN_KINDS.has(i.kind) && (!stealth || i.asked || SHOWN_IN_STEALTH.has(i.kind)));
+    follow(items, visible, stealth);
     for (const id of placed.keys()) if (!data.state[id]) placed.delete(id);
     for (const [id, e] of wins) {
       if (!alive(e) || !e.ready) continue;
-      const mine = visible.filter(i => displayFor(i) === id);
+      const drawing = region === id;
+      const mine = visible.filter(i => displayFor(i) === id && !(region && (i.kind === 'teach' || i.kind === 'tour')));
       const area = screen.getAllDisplays().find(d => d.id === id);
       e.win.webContents.send('overlay:items', {
-        items: mine,
+        items: mine, region: drawing,
+        area: area ? [area.workArea.x - area.bounds.x, area.workArea.y - area.bounds.y, area.workArea.width, area.workArea.height] : undefined,
+        origin: area ? { x: area.bounds.x, y: area.bounds.y } : { x: 0, y: 0 },
         inset: area ? { top: area.workArea.y - area.bounds.y, right: area.bounds.x + area.bounds.width - area.workArea.x - area.workArea.width } : { top: 0, right: 0 },
       });
-      if (mine.length && !capturing.length) { if (!e.win.isVisible()) e.win.showInactive(); } else hide(e);
+      if ((mine.length || drawing) && !capturing.length) { if (!e.win.isVisible()) e.win.showInactive(); } else hide(e);
     }
     for (const c of capturing) setTimeout(() => post('/api/overlay/event', { id: c.id, type: 'hidden' }).catch(() => {}), HIDE_PAINT_MS);
   }
+  /** Tell the rest of the app what the bubbles need: the eye, tour words, speech, keys. */
+  function follow(items, visible, stealth) {
+    const look = items.some(i => i.kind === 'look');
+    if (look !== looking) onLooking(looking = look);
+    const item = visible.find(i => i.kind === 'tour') || visible.find(i => i.kind === 'teach');
+    const tour = item?.kind === 'tour' && item.body.total > 0;
+    if (tour !== touring) onTour(touring = tour);
+    const b = item?.body, line = b?.speak && !b.streaming ? `${item.id}:${b.level}:${b.text}` : '';
+    if (line && line !== spoken && !stealth) onSpeak(b.text);
+    if (line) spoken = line;
+    setKeys(region ? 'region' : tour ? 'tour' : item ? 'teach' : null);
+  }
+  function setKeys(kind) {
+    if (kind === keysFor) return;
+    for (const k of keys) globalShortcut.unregister(k);
+    keysFor = kind; keys = [];
+    const map = kind === 'region' ? { Escape: endRegion } : Object.fromEntries(
+      Object.entries(KEYS[kind] || {}).map(([k, action]) => [k, () => press(action)]));
+    for (const [k, run] of Object.entries(map)) {
+      try { if (globalShortcut.register(k, run)) keys.push(k); } catch { /* another app has it: the buttons still work */ }
+    }
+  }
+  function press(action) {
+    const item = Object.values(data.state).find(i => i.kind === keysFor);
+    if (item?.actions.includes(action)) event({ id: item.id, type: 'action', action });
+  }
+  const event = body => post('/api/overlay/event', body).catch(() => {});
+
+  // ── Explaining on request ────────────────────────────────────────────────
+  /** Once: the selection, or what's under the pointer. Twice quickly: draw a box around it. */
+  function explain() {
+    if (paused) return;
+    const now = Date.now(), twice = now - lastPress < DOUBLE_MS, p = screen.getCursorScreenPoint();
+    lastPress = twice ? 0 : now;
+    if (region) { endRegion(); return; }
+    if (twice) { startRegion(screen.getDisplayNearestPoint(p).id); return; }
+    ask({ mode: 'selection', x: p.x, y: p.y });
+  }
+  const ask = body => post('/api/explain', body).catch(e => onNotice(e.name === 'TypeError' || e.name === 'TimeoutError' ? "NEXT's backend isn't running." : e.message));
+  function startRegion(id) {
+    const e = wins.get(id);
+    if (!alive(e) || !e.ready) return;
+    region = id;
+    clearTimeout(regionTimer);
+    regionTimer = setTimeout(endRegion, REGION_MS);
+    paint();
+    e.win.setIgnoreMouseEvents(false);        // the page is visibly dimmed while it takes the mouse
+  }
+  function endRegion() {
+    clearTimeout(regionTimer);
+    const e = wins.get(region);
+    region = null;
+    if (alive(e)) e.win.setIgnoreMouseEvents(true, { forward: true });
+    paint();
+  }
+
   function hide(e) {
     if (!alive(e)) return;
     if (e.win.isVisible()) e.win.hide();
@@ -126,6 +197,7 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
   /** Take everything down now. The next poll starts from scratch. */
   function clear() {
     data = { version: -1, state: {} };
+    if (region) endRegion();
     placed.clear();
     for (const e of wins.values()) hide(e);
     paint();
@@ -135,13 +207,25 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
   const on = {
     'overlay:interactive': (e, p) => {
       const w = entryOf(e.sender);
-      if (w) w.win.setIgnoreMouseEvents(!(p?.interactive && w.win.isVisible()), { forward: true });
+      if (w && !(region && wins.get(region) === w)) w.win.setIgnoreMouseEvents(!(p?.interactive && w.win.isVisible()), { forward: true });
     },
     'overlay:action': (e, p) => {
       const item = entryOf(e.sender) && data.state[p?.id];
-      if (item?.kind !== 'approve' || !item.actions.includes(p.action)) return;
+      if (!item?.actions?.includes(p.action)) return;
+      if (item.kind === 'teach' || item.kind === 'tour') { event({ id: item.id, type: 'action', action: p.action, choice: p.choice }); return; }
+      if (item.kind !== 'approve') return;
       post(`/api/approvals/${encodeURIComponent(item.id)}`, { allow: p.action === 'allow_once' })
         .catch(err => { if (!e.sender.isDestroyed()) e.sender.send('overlay:failed', { id: item.id, error: err.message }); });
+    },
+    'overlay:painted': (e, p) => { if (entryOf(e.sender) && data.state[p?.id]) event({ id: p.id, type: 'painted' }); },
+    'overlay:region': (e, p) => {
+      const w = entryOf(e.sender);
+      if (!region || wins.get(region) !== w) return;
+      endRegion();
+      const r = p?.rect, o = w.win.getBounds();
+      if (!Array.isArray(r) || r.length !== 4 || !r.every(Number.isFinite) || r[2] < 8 || r[3] < 8) return;
+      const rect = [r[0] + o.x, r[1] + o.y, r[2], r[3]];
+      ask({ mode: 'region', rect, x: rect[0] + r[2] / 2, y: rect[1] + r[3] / 2 });
     },
   };
 
@@ -153,7 +237,7 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
       for (const ev of DISPLAY_EVENTS) screen.on(ev, syncDisplays);
       poll();
     },
-    clear,
+    clear, explain,
     refresh: paint,                           // stealth changed
     /** Emergency stop: down at once, and nothing comes back until resume(). */
     pause()  { paused = true; clear(); try { abort?.abort(); } catch { /* ignore */ } },
@@ -161,6 +245,8 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
     windows: () => [...wins.values()].filter(alive).map(e => e.win),
     destroy() {
       stopped = true;
+      clearTimeout(regionTimer);
+      setKeys(null);
       wake?.();
       try { abort?.abort(); } catch { /* ignore */ }
       for (const [ch, fn] of Object.entries(on)) ipcMain.removeListener(ch, fn);

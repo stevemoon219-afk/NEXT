@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ARM_MS, reveal, timeLeft } from './logic.js';
+import Teach, { Region } from './Teach.jsx';
 
 const SHIELD = 'M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z';
 const ALERT  = 'M12 4l9 16H3L12 4zM12 10v4M12 17v.5';
@@ -44,15 +45,16 @@ function Approval({ item, bridge, error }) {
   );
 }
 
-const KINDS = { approve: Approval };          // later phases add teach, tour, disagree, warn and lock
+const POINTING = new Set(['teach', 'tour']);  // drawn next to their target; later phases add disagree, warn and lock
+const START = { items: [], inset: { top: 0, right: 0 }, origin: { x: 0, y: 0 }, area: [0, 0, innerWidth, innerHeight] };
 
 export default function Overlay({ bridge }) {
-  const [view, setView] = useState({ items: [], inset: { top: 0, right: 0 } });
+  const [view, setView] = useState(START);
   const [errors, setErrors] = useState({});
 
   useEffect(() => {
     const off = [
-      bridge.onItems(setView),
+      bridge.onItems(v => setView({ ...START, ...v })),
       bridge.onFailed(({ id, error }) => setErrors(e => ({ ...e, [id]: error }))),
     ];
     bridge.ready();
@@ -70,12 +72,17 @@ export default function Overlay({ bridge }) {
     return () => { set(false); window.removeEventListener('mousemove', move); document.removeEventListener('mouseleave', leave); };
   }, [bridge, view]);
 
+  const approvals = view.items.filter(i => i.kind === 'approve');
+  // An approval must never be covered by an explanation.
+  const taken = approvals.length ? [[innerWidth - view.inset.right - 16 - 372, 0, 388, view.inset.top + 28 + approvals.length * 330]] : [];
   return (
-    <main style={{ top: view.inset.top + 16, right: view.inset.right + 16 }}>
-      {view.items.map(item => {
-        const Kind = KINDS[item.kind];
-        return Kind ? <Kind key={item.id} item={item} bridge={bridge} error={errors[item.id]} /> : null;
-      })}
-    </main>
+    <>
+      {view.items.filter(i => POINTING.has(i.kind)).map(item =>
+        <Teach key={item.id} item={item} view={view} bridge={bridge} taken={taken} />)}
+      <main style={{ top: view.inset.top + 16, right: view.inset.right + 16 }}>
+        {approvals.map(item => <Approval key={item.id} item={item} bridge={bridge} error={errors[item.id]} />)}
+      </main>
+      {view.region && <Region bridge={bridge} />}
+    </>
   );
 }

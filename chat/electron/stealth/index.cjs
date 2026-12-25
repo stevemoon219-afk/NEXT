@@ -15,6 +15,7 @@ const { createTray }      = require('./tray.cjs');
 function createStealth({
   userDataPath, backendUrl, iconDir, broadcast = () => {},
   onSummon = () => {}, onQuickHide = () => {}, onOpenHud = () => {}, onStop = () => {},
+  onExplain = () => {}, onToggleHover = () => {}, getHover = () => false,
   getExtraMenuItems = () => [],
 }) {
   const settings  = createSettings(userDataPath);
@@ -38,7 +39,8 @@ function createStealth({
       const s = settings.get();
       return {
         ...get(),
-        hotkeys: { stealth: s.hotkeyStealth, summon: s.hotkeySummon, quickHide: s.hotkeyQuickHide, listen: s.hotkeyListen, stop: s.hotkeyStop },
+        hotkeys: { stealth: s.hotkeyStealth, summon: s.hotkeySummon, quickHide: s.hotkeyQuickHide, listen: s.hotkeyListen, explain: s.hotkeyExplain, stop: s.hotkeyStop },
+        hover: getHover(),
         failed: shortcuts.failed(),
         extras: getExtraMenuItems() || [],
       };
@@ -49,6 +51,8 @@ function createStealth({
       quickHide: () => onQuickHide(),
       summon:    () => onSummon(),
       openHud:   () => onOpenHud(),
+      explain:     () => onExplain(),
+      toggleHover: () => onToggleHover(),
       stop:      () => onStop(),
       quit:      () => app.quit(),
     },
@@ -93,6 +97,7 @@ function createStealth({
         { label: 'Stealth',    accelerator: s.hotkeyStealth,   run: () => set('toggle', 'hotkey') },
         { label: 'Ask NEXT',   accelerator: s.hotkeySummon,    run: () => onSummon() },
         { label: 'Always Listening', accelerator: s.hotkeyListen, run: () => setHandsFree(!settings.get().handsFree) },
+        { label: 'Explain',    accelerator: s.hotkeyExplain,   run: () => onExplain() },
         { label: 'Quick Hide', accelerator: s.hotkeyQuickHide, run: () => onQuickHide() },
       ]);
       announce('startup');

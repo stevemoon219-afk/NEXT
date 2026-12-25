@@ -15,7 +15,7 @@ const describe = pid => new Promise(r => {
 const isBackend = command => /uvicorn/.test(command) && /main:app/.test(command);
 
 function createEmergency({
-  backendUrl, onHide, onReport = () => {}, onLost = () => {}, onBack = () => {},
+  backendUrl, onHide, onReport = () => {}, onLost = () => {}, onBack = () => {}, onBeat = () => {},
   beatMs = 1000, answerMs = 1000, log = console.warn,
 }) {
   let pid = null, misses = 0, running = true, timer = null, stopping = null;
@@ -27,6 +27,7 @@ function createEmergency({
       const b = await r.json();
       if (Number.isInteger(b.pid) && b.pid > 1) pid = b.pid;
       if (misses >= 2) onBack();
+      onBeat(b);
       misses = 0;
     } catch {
       if (++misses === 2) onLost();          // nobody is left to take the bubbles down

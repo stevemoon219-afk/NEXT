@@ -22,6 +22,17 @@ OFF = ["stealth off", "NEXT, stealth off", "Next. Stealth off.", "Stealth of.", 
 OPEN = ["open the menu", "show the dashboard", "open NEXT", "Next, open Next.", "show me the HUD", "bring up the panel",
         "open the H.U.D.", "open full window", "can you show me your menu please"]
 CLOSE = ["hide the menu", "close the dashboard", "hide the HUD", "close the panel", "Next, hide the menu."]
+BUBBLES = {
+    ("explain", True): ["what is this", "NEXT, what is this?", "Next. What's this?", "explain this", "What am I pointing at?"],
+    ("tour", True):    ["teach me this screen", "Next, show me around", "how do I use this app?"],
+    ("tutor", True):   ["open the tutor", "Next, open the big bubble"],
+    ("hover", True):   ["hover teaching on", "turn on hover teaching"],
+    ("hover", False):  ["hover teaching off", "turn hover teaching off", "Next, hover teaching of"],
+    ("clear", True):   ["clear the bubbles", "close the bubbles", "Next, clear bubbles"],
+}
+NOT_BUBBLES = ["What is this error in my code about", "what is this song called", "explain this paragraph to me",
+               "show me around Paris", "how do I use this app to edit video", "teach me calculus", "is hover teaching on?",
+               "what is a hover board", "clear the browser history", "open the tutorial"]
 CHAT = ["how does stealth mode work", "write a story about stealth", "open the menu for that restaurant",
         "turn stealth on in the game settings", "close next", "goodbye next", "stealth", "next", "open", "",
         "don't turn on stealth mode", "is stealth mode on?", "what is stealth mode", "show me a map of Paris",
@@ -40,6 +51,10 @@ class Parser(unittest.TestCase):
     def test_open(self):  self.check(OPEN,  {"command": "hud", "value": True})
     def test_close(self): self.check(CLOSE, {"command": "hud", "value": False})
     def test_chat(self):  self.check(CHAT,  None)
+    def test_bubbles(self):
+        for (name, value), said in BUBBLES.items():
+            self.check(said, {"command": name, "value": value})
+    def test_not_bubbles(self): self.check(NOT_BUBBLES, None)
 
 
 class MirrorWait(unittest.IsolatedAsyncioTestCase):

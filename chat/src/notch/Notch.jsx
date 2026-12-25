@@ -10,6 +10,7 @@ const Icon = ({ d }) => (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
 );
 const MIC = 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3';
+const EYE = 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z';
 const SEND = 'M12 19V5M5 12l7-7 7 7', STOP = 'M7 7h10v10H7z', OPEN = 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7', CLOSE = 'M6 15l6-6 6 6';
 
 function Wave({ engine, view }) {
@@ -164,6 +165,11 @@ export default function Notch({ engine, bridge }) {
          style={{ '--accent': s.stealth ? '#8b909a' : ACCENT[view.error ? 'error' : view.state] }}>
       {s.stealth && shape === 'collapsed' && (
         <i className="cue" style={{ left: hasNotch ? notch.x + notch.width + 6 : centre - 1.5, top: notch.height / 2 - 1.5 }} />
+      )}
+      {s.looking && (
+        <span className="eye" role="img" aria-label="NEXT is sending a picture of the screen to the model"
+              title="NEXT is looking at a picture of the screen"
+              style={{ left: hasNotch ? notch.x + notch.width + 14 : centre + 40, top: notch.height / 2 - 8 }}><Icon d={EYE} /></span>
       )}
       <div className={`island ${shape} ${s.beat || ''}`} style={{ left: centre, ...box }}
            onClick={shape === 'expanded' ? undefined : engine.expand}>

@@ -227,6 +227,20 @@ function reportStop(how) {
   notch?.send('notch:notice', { text: STOP_TEXT[how] });
 }
 
+// Hover teaching is a backend setting: the menu shows what the heartbeat reports.
+let hover = false;
+function setHover(on) { if (on !== hover) { hover = on; stealth?.refreshMenu(); } }
+async function toggleHover() {
+  const on = !hover;
+  try {
+    const r = await fetch(`${API}/config`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hover_teaching: on }), signal: AbortSignal.timeout(3000),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    setHover(on);
+  } catch { notch?.send('notch:notice', { text: "NEXT's backend isn't running." }); stealth?.refreshMenu(); }
+}
+
 function extraMenuItems() {
   return [
     {
@@ -294,6 +308,9 @@ if (!gotLock) {
       onQuickHide: quickHide,
       onOpenHud: showPanel,
       onStop: () => emergency?.stop(),
+      onExplain: () => overlay?.explain(),
+      onToggleHover: toggleHover,
+      getHover: () => hover,
       getExtraMenuItems: extraMenuItems,
     });
     notch = createNotch({
@@ -325,11 +342,16 @@ if (!gotLock) {
       pageFile: path.join(__dirname, 'dist', 'overlay.html'),
       preloadPath: path.join(__dirname, 'preload.cjs'),
       getMode: () => stealth.get(),
+      onLooking: on => notch.send('notch:looking', { on }),
+      onTour: on => notch.send('notch:tour', { on }),
+      onSpeak: text => notch.send('notch:say', { text }),
+      onNotice: text => notch.send('notch:notice', { text }),
     });
     overlay.start();
     emergency = createEmergency({
       backendUrl: API, onHide: hideEverything, onReport: reportStop,
       onLost: () => { overlay.clear(); },
+      onBeat: b => setHover(!!b.hover),
     });
     emergency.start();
     try { app.setLoginItemSettings({ openAtLogin: state.launchAtLogin }); } catch { /* unsigned dev build — unavailable until packaged */ }

@@ -48,13 +48,34 @@ class Channel:
 
 
 channel = Channel()
+_looking, _look_lock = 0, threading.Lock()
+listeners: list = []                           # called with each event body the overlay sends
 _hidden: dict[str, threading.Event] = {}       # capture id -> set once the overlay has hidden
+
+
+@contextlib.contextmanager
+def looking():
+    """While a picture of the screen is on its way to the model, the island shows an eye."""
+    global _looking
+    with _look_lock:
+        _looking += 1
+        channel.set("look", {"id": "look", "kind": "look"})
+    try:
+        yield
+    finally:
+        with _look_lock:
+            _looking -= 1
+            if not _looking:
+                channel.set("look", None)
+
+
+nothing = contextlib.nullcontext
 
 
 @contextlib.contextmanager
 def hidden_for_capture():
     """Hide NEXT's bubbles while it looks at the screen, so it doesn't read its own words."""
-    if not channel.snapshot()["state"]:
+    if not any(i["kind"] not in ("look", "capture") for i in channel.snapshot()["state"].values()):
         yield
         return
     key  = "cap_" + secrets.token_hex(4)
@@ -80,7 +101,8 @@ async def get_overlay(since: int = -1):
 
 @router.post("/api/overlay/event")
 async def post_event(request: Request):
-    """{"id": ..., "type": "hidden"}: the overlay is off screen, so a capture may go ahead."""
+    """{"id": ..., "type": ...}. "hidden": the overlay is off screen, so a capture may go ahead.
+    "painted": a bubble is on screen. "action": a button in it was pressed. Approvals have their own route."""
     try:
         body = await request.json()
         item, kind = str(body["id"]), str(body["type"])
@@ -88,4 +110,6 @@ async def post_event(request: Request):
         return JSONResponse({"error": 'body must be {"id": ..., "type": ...}'}, status_code=400)
     if kind == "hidden" and (done := _hidden.get(item)):
         done.set()
+    for fn in listeners:
+        await asyncio.to_thread(fn, {**body, "id": item, "type": kind})
     return {"ok": True}
