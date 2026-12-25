@@ -67,7 +67,10 @@ export function useChat({ onSpeak } = {}) {
         id:       sid,
         title:    msgs.find(m => m.role === 'user')?.content?.slice(0, 48) || 'New session',
         date:     fmtTime(),
-        messages: msgs,
+        // Drop ephemeral blob: URLs before saving to localStorage so reloaded sessions don't show broken images.
+        messages: msgs.map(m => m.attachments?.length
+          ? { ...m, attachments: m.attachments.map(({ previewUrl: _drop, ...rest }) => rest) }
+          : m),
       };
       const next = existing
         ? prev.map(s => s.id === sid ? updated : s)
@@ -189,13 +192,15 @@ export function useChat({ onSpeak } = {}) {
             // Replace the placeholder with a confirm card
             const action = full.slice(8).trim();
             setPendingConfirm({ id: aId, action });
-            setMessages(prev =>
-              prev.map(m =>
+            setMessages(prev => {
+              const next = prev.map(m =>
                 m.id === aId
                   ? { ...m, content: '', confirmAction: action, streaming: false }
                   : m
-              )
-            );
+              );
+              persistMessages(next, sid);
+              return next;
+            });
             onSpeak?.(`${action} — shall I proceed, sir?`);
           } else {
             setMessages(prev => {
@@ -240,10 +245,14 @@ export function useChat({ onSpeak } = {}) {
       send('Yes, please proceed.');
     } else {
       const cancelMsg = { id: uid(), role: 'assistant', content: 'Cancelled, sir.' };
-      setMessages(prev => [...prev, cancelMsg]);
+      setMessages(prev => {
+        const next = [...prev, cancelMsg];
+        persistMessages(next, sessionId);
+        return next;
+      });
       onSpeak?.('Cancelled, sir.');
     }
-  }, [send, onSpeak]);
+  }, [send, onSpeak, persistMessages, sessionId]);
 
   return {
     messages,

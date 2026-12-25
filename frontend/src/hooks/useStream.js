@@ -58,7 +58,7 @@ export function useStream() {
               } else if (data.type === "error") {
                 onError?.(data.error);
               }
-            } catch {}
+            } catch { /* ignore malformed SSE line */ }
           }
         }
         if (done) { if (!finished) onError?.("stream ended early"); break; }

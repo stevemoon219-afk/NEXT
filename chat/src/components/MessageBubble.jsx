@@ -16,8 +16,7 @@ export default function MessageBubble({ message, onConfirm, onCancel }) {
       <div className="msg-wrap msg-confirm-wrap">
         <div className="confirm-card">
           <div className="confirm-header">
-            <span className="confirm-icon">⚠</span>
-            <span className="confirm-label">CONFIRM ACTION</span>
+            <span className="confirm-label">Confirm action</span>
           </div>
           <p className="confirm-text">{confirmAction}</p>
           <div className="confirm-btns">
@@ -56,13 +55,12 @@ export default function MessageBubble({ message, onConfirm, onCancel }) {
                 )}
                 {att.filename && !att.previewUrl && (
                   <div className="attach-file-chip">
-                    <span className="attach-icon">📎</span>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
                     <span className="attach-name">{att.filename}</span>
                   </div>
                 )}
                 {att.notePath && (
                   <div className="obsidian-badge">
-                    <span>◈</span>
                     <span>Saved → {att.notePath}</span>
                   </div>
                 )}

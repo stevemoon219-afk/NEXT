@@ -3,16 +3,25 @@ function stub() {
   const bus = {};
   const on = ch => cb => { (bus[ch] ||= new Set()).add(cb); return () => bus[ch].delete(cb); };
   const emit = (ch, v) => bus[ch]?.forEach(cb => cb(v));
-  const geometry = {
-    displayId: 0, hasNotch: true, screen: { width: 480, height: 620 },
-    notch: { x: 147.5, y: 0, width: 185, height: 32 }, window: { x: 0, y: 0, width: 480, height: 620 }, menuBarHeight: 33,
+  const makeGeometry = () => {
+    const w = typeof window !== 'undefined' ? window.innerWidth : 480;
+    const h = typeof window !== 'undefined' ? window.innerHeight : 620;
+    const nw = 185;
+    return {
+      displayId: 0, hasNotch: true, screen: { width: w, height: h },
+      notch: { x: Math.max(0, (w - nw) / 2), y: 0, width: nw, height: 32 },
+      window: { x: 0, y: 0, width: w, height: h }, menuBarHeight: 33,
+    };
   };
   let stealth = false;
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', () => emit('geometry', makeGeometry()));
+  }
   return {
     getMode: async () => ({ stealth, handsFree: false }),
     setStealth: async v => { stealth = v === 'toggle' ? !stealth : !!v; emit('mode', { stealth, source: 'renderer' }); return { stealth }; },
     onMode: on('mode'), onSettings: on('settings'),
-    getGeometry: async () => geometry, onGeometry: on('geometry'),
+    getGeometry: async () => makeGeometry(), onGeometry: on('geometry'),
     onSummon: on('summon'), onQuickHide: on('hide'),
     setInteractive() {}, setFocus() {}, reportActivity() {},
     onHudMirror: on('mirror'), getVoiceOwner: async () => ({ owner: 'notch' }), onVoiceOwner: on('owner'),

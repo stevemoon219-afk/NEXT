@@ -7,14 +7,15 @@ export const FONT_MONO = "'SF Mono','JetBrains Mono',ui-monospace,Menlo,monospac
 export const FONT_HEAD = "'Orbitron','Inter',sans-serif";
 
 export const T = {
-  bg:        "#04060f",
-  panel:     "rgba(12,16,30,0.6)",
+  bg:        "#060913",
+  panel:     "rgba(12,16,30,0.68)",
+  panelSolid:"rgba(12,16,30,0.94)",
   panelHead: "rgba(255,255,255,0.03)",
-  border:    "rgba(255,255,255,0.07)",
-  borderSub: "rgba(255,255,255,0.05)",
-  text:      "rgba(232,238,255,0.9)",
-  textSub:   "rgba(200,210,240,0.55)",
-  textMuted: "rgba(180,195,235,0.4)",
+  border:    "rgba(255,255,255,0.09)",
+  borderSub: "rgba(255,255,255,0.06)",
+  text:      "rgba(235,240,252,0.92)",
+  textSub:   "rgba(202,213,242,0.68)",
+  textMuted: "rgba(186,200,235,0.50)",
   blur:      "blur(18px) saturate(150%)",
   radius:    14,
   green:     "#22e39a",
@@ -23,6 +24,11 @@ export const T = {
   purple:    "#a86bff",
   orange:    "#ffb547",
   red:       "#ff5d6c",
+};
+
+export const inputStyle = {
+  width: "100%", padding: "9px 12px", borderRadius: 9, outline: "none", fontFamily: FONT_UI, fontSize: 13,
+  background: "rgba(255,255,255,0.045)", border: `1px solid ${T.border}`, color: T.text,
 };
 
 export const STATUS_ACCENT = {

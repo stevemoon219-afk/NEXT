@@ -45,7 +45,7 @@ function buildPreviewHtml(blocks) {
 <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
 <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
 <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-<style>body{margin:0;background:#030817;color:#0ea5e9;font-family:monospace}</style>
+<style>body{margin:0;background:#060913;color:#ebf0fc;font-family:Inter,system-ui,sans-serif}</style>
 </head><body><div id="root"></div>
 <script type="text/babel">
 ${jsx.code}
@@ -110,29 +110,34 @@ const Tab = ({ id, label, tab, setTab }) => (
 );
 
 export default function WorkspacePanel({ rawContent, taskName, streaming, onClose, standalone = false }) {
-  const [tab, setTab] = useState("preview");
+  const [tabOverride, setTabOverride] = useState(null);
   const [progress, setProgress] = useState(0);
   const progressRef = useRef(null);
 
   const blocks = useMemo(() => parseCodeBlocks(rawContent), [rawContent]);
   const previewHtml = useMemo(() => buildPreviewHtml(blocks), [blocks]);
+  const defaultTab = !rawContent ? "preview" : previewHtml ? "preview" : "code";
+  const tab = tabOverride ?? defaultTab;
+  const setTab = id => setTabOverride(id);
 
-  // Auto-switch tabs: prose content → code tab, preview-able content → preview tab
-  useEffect(() => {
-    if (!rawContent) return;
-    if (previewHtml) setTab("preview");
-    else setTab("code");
-  }, [rawContent, previewHtml]);
+  // Reset manual tab override when a new empty session starts
+  const [lastHasPreview, setLastHasPreview] = useState(!!previewHtml);
+  if (!!previewHtml !== lastHasPreview) {
+    setLastHasPreview(!!previewHtml);
+    setTabOverride(null);
+  }
 
   // Animate progress bar while streaming
   useEffect(() => {
-    if (streaming) {
-      setProgress(0);
-      progressRef.current = setInterval(() => setProgress(p => Math.min(p + 1.2, 92)), 120);
-    } else {
+    if (!streaming) {
       clearInterval(progressRef.current);
-      setProgress(100);
+      return;
     }
+    let cur = 8;
+    progressRef.current = setInterval(() => {
+      cur = Math.min(cur + 1.8, 92);
+      setProgress(cur);
+    }, 120);
     return () => clearInterval(progressRef.current);
   }, [streaming]);
 
@@ -144,7 +149,7 @@ export default function WorkspacePanel({ rawContent, taskName, streaming, onClos
         ch.postMessage({ rawContent, taskName });
         localStorage.setItem("next-workspace", JSON.stringify({ rawContent, taskName }));
         ch.close();
-      } catch {}
+      } catch { /* storage/channel unavailable */ }
     }
   }, [rawContent, taskName, standalone]);
 
@@ -159,7 +164,7 @@ export default function WorkspacePanel({ rawContent, taskName, streaming, onClos
         <div style={{ flex: 1 }} />
         {!standalone && (
           <>
-            <Button onClick={() => window.open("/workspace", "_blank")} style={{ padding: "5px 11px" }}>Pop out</Button>
+            <Button onClick={() => window.open(`${import.meta.env.BASE_URL}workspace`, "_blank")} style={{ padding: "5px 11px", fontSize: 12 }}>Pop out</Button>
             <IconButton icon="close" title="Close" onClick={onClose} />
           </>
         )}

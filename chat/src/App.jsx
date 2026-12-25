@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import { useChat }            from './hooks/useChat.js';
 import { useTTS }             from './hooks/useTTS.js';
 import { useHealth }          from './hooks/useHealth.js';
@@ -7,6 +7,18 @@ import InputBar               from './components/InputBar.jsx';
 import Sidebar                from './components/Sidebar.jsx';
 import SettingsModal          from './components/SettingsModal.jsx';
 import ConnectionStatus       from './components/ConnectionStatus.jsx';
+
+const Icon = ({ d, size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={d} />
+  </svg>
+);
+const MENU = 'M4 7h16M4 12h16M4 17h16';
+const VOL_ON = 'M11 5L6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13';
+const VOL_OFF = 'M11 5L6 9H3v6h3l5 4V5zM22 9l-6 6M16 9l6 6';
+const GEAR = 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm8 4l-2-.6-.4-1.5 1.2-1.7-1.4-1.4-1.7 1.2-1.5-.4L14 4h-4l-.6 2-1.5.4-1.7-1.2-1.4 1.4 1.2 1.7-.4 1.5L4 12l2 .6.4 1.5-1.2 1.7 1.4 1.4 1.7-1.2 1.5.4L10 20h4l.6-2 1.5-.4 1.7 1.2 1.4-1.4-1.2-1.7.4-1.5z';
+const PIN = 'M12 2a5 5 0 0 0-5 5c0 4 5 11.5 5 11.5S17 11 17 7a5 5 0 0 0-5-5zm0 7a2 2 0 1 1 0-4 2 2 0 0 1 0 4z';
+const CLOSE = 'M6 6l12 12M18 6L6 18';
 
 const isWidget = typeof window !== 'undefined'
   && window.nextDesktop?.isElectron
@@ -54,6 +66,16 @@ export default function App() {
     recheck();
   }, [recheck]);
 
+  useEffect(() => {
+    const onKey = e => {
+      if (e.key !== 'Escape') return;
+      if (settingsOpen) setSettingsOpen(false);
+      else if (sidebarOpen) setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [settingsOpen, sidebarOpen]);
+
   return (
     <div className={`app${isWidget ? ' app-widget' : ''}`}>
       <Sidebar
@@ -73,7 +95,7 @@ export default function App() {
             aria-label="Toggle sidebar"
             aria-expanded={sidebarOpen}
           >
-            <span className="header-icon">☰</span>
+            <Icon d={MENU} size={18} />
           </button>
 
           <div className="header-title">
@@ -81,7 +103,7 @@ export default function App() {
             {streaming && (
               <span className="header-status">
                 <span className="status-dot" />
-                thinking
+                Thinking…
               </span>
             )}
           </div>
@@ -95,12 +117,12 @@ export default function App() {
             />
 
             <button
-              className={`header-btn tts-btn ${ttsEnabled ? 'tts-on' : ''}`}
+              className={`header-btn ${ttsEnabled ? 'tts-on' : ''}`}
               onClick={toggleTts}
               aria-label={ttsEnabled ? 'Mute TTS' : 'Enable TTS'}
               title={ttsEnabled ? 'Voice on' : 'Voice off'}
             >
-              {ttsEnabled ? '🔊' : '🔇'}
+              <Icon d={ttsEnabled ? VOL_ON : VOL_OFF} size={17} />
             </button>
 
             <button
@@ -109,7 +131,7 @@ export default function App() {
               aria-label="Settings"
               title="Settings"
             >
-              <span className="header-icon">⚙</span>
+              <Icon d={GEAR} size={17} />
             </button>
 
             {isWidget && (
@@ -120,7 +142,7 @@ export default function App() {
                   aria-label={pinned ? 'Unpin from top' : 'Keep on top'}
                   title={pinned ? 'Always on top — click to unpin' : 'Click to keep on top'}
                 >
-                  <span className="header-icon">{pinned ? '📌' : '📍'}</span>
+                  <Icon d={PIN} size={16} />
                 </button>
                 <button
                   className="header-btn no-drag"
@@ -128,7 +150,7 @@ export default function App() {
                   aria-label="Hide widget"
                   title="Hide (reopen from the menu bar)"
                 >
-                  <span className="header-icon">✕</span>
+                  <Icon d={CLOSE} size={16} />
                 </button>
               </>
             )}
@@ -139,15 +161,15 @@ export default function App() {
         {(connStatus === 'unreachable' || connStatus === 'unauthorized') && (
           <div className="offline-banner">
             {connStatus === 'unreachable'
-              ? '⚠ Mac unreachable — check that the backend is running and the Mac is awake.'
-              : '⚠ Auth token missing or wrong — open Settings and paste the token from .env.'}
+              ? 'Mac unreachable — check that the backend is running and awake.'
+              : 'Auth token missing or wrong — open Settings and paste the token from .env.'}
           </div>
         )}
 
         {/* ── Watch-mode banner ── */}
         {watching && (
           <div className="watch-banner">
-            <span className="watch-dot" /> WATCHING YOUR MAC'S SCREEN
+            <span className="watch-dot" /> Watching your Mac’s screen
           </div>
         )}
 

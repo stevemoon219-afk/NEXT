@@ -6,7 +6,7 @@ import Icon from "./Icon";
 const SERIES = [T.blue, T.purple, T.green, T.orange, T.cyan, T.red];
 
 /** Donut of tool / mode usage this session, plus machine vitals. */
-export function InsightsCard({ toolLog, log, accent, onOpen }) {
+export function InsightsCard({ toolLog, log, onOpen }) {
   const slices = useMemo(() => {
     const counts = {};
     toolLog.forEach(t => { counts[t.tool] = (counts[t.tool] || 0) + 1; });
@@ -49,18 +49,18 @@ export function TasksCard({ blocks = [], conflicts = [], onOpen, onToggle }) {
   const toMin = s => { const [h, m] = (s || "0:0").split(":").map(Number); return h * 60 + (m || 0); };
   return (
     <Card title="Today" onMore={onOpen} style={{ flex: "0 1 auto" }}>
-      {blocks.length === 0 && <div style={{ fontSize: 11.5, color: T.textMuted, fontFamily: FONT_UI }}>Nothing planned. Ask NEXT to plan your day.</div>}
+      {blocks.length === 0 && <div style={{ fontSize: 12, color: T.textMuted, fontFamily: FONT_UI }}>Nothing planned. Ask NEXT to plan your day.</div>}
       {blocks.slice(0, 6).map(b => {
         const done = toMin(b.end) < nowMin, live = !done && toMin(b.start) <= nowMin;
         return (
-          <div key={b.id} onClick={() => onToggle?.(b)} style={{ display: "flex", alignItems: "center", gap: 9, padding: "6px 0", borderBottom: `1px solid ${T.borderSub}`, fontFamily: FONT_UI, fontSize: 11.5, cursor: "pointer" }}>
+          <div key={b.id} className="ui-row" onClick={() => onToggle?.(b)} style={{ display: "flex", alignItems: "center", gap: 9, padding: "7px 4px", borderRadius: 6, borderBottom: `1px solid ${T.borderSub}`, fontFamily: FONT_UI, fontSize: 12.5, cursor: "pointer" }}>
             <Icon name={done ? "check" : "circle"} size={15} color={done ? T.green : live ? b.color || T.blue : T.textSub} />
-            <span style={{ flex: 1, color: done ? T.textSub : T.text, textDecoration: done ? "line-through" : "none" }}>{b.label}</span>
-            <span style={{ fontFamily: FONT_MONO, fontSize: 9.5, color: live ? b.color || T.blue : T.textMuted }}>{b.start}–{b.end}</span>
+            <span style={{ flex: 1, color: done ? T.textSub : T.text, textDecoration: done ? "line-through" : "none", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.label}</span>
+            <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: live ? b.color || T.blue : T.textMuted, flexShrink: 0 }}>{b.start}–{b.end}</span>
           </div>
         );
       })}
-      {conflicts.length > 0 && <div style={{ marginTop: 6, fontSize: 10, color: T.orange }}>⚠ {conflicts.length} conflict{conflicts.length > 1 ? "s" : ""}</div>}
+      {conflicts.length > 0 && <div style={{ marginTop: 8, fontSize: 11.5, color: T.orange }}>{conflicts.length} conflict{conflicts.length > 1 ? "s" : ""}</div>}
     </Card>
   );
 }
@@ -69,12 +69,12 @@ export function ActivityCard({ toolLog, research, onOpen }) {
   const items = toolLog.slice(0, 6);
   return (
     <Card title="Activity" onMore={onOpen} style={{ flex: "0 1 auto" }}>
-      {research?.status === "active" && <div style={{ fontSize: 11, color: T.purple, marginBottom: 6, fontFamily: FONT_UI }}>◈ Researching: {research.topic} · {research.total_nodes} nodes</div>}
-      {items.length === 0 && !research?.topic && <div style={{ fontSize: 11.5, color: T.textMuted, fontFamily: FONT_UI }}>Tool calls, searches and lookups will appear here.</div>}
+      {research?.status === "active" && <div style={{ fontSize: 12, color: T.purple, marginBottom: 8, fontFamily: FONT_UI }}>Researching: {research.topic} · {research.total_nodes || 0} sources</div>}
+      {items.length === 0 && !research?.topic && <div style={{ fontSize: 12, color: T.textMuted, fontFamily: FONT_UI }}>Tool calls, searches and lookups will appear here.</div>}
       {items.map((t, i) => (
-        <div key={i} style={{ display: "grid", gridTemplateColumns: "56px 8px 1fr", gap: 8, marginBottom: 8, fontFamily: FONT_UI, fontSize: 11.5, lineHeight: 1.4 }}>
-          <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: T.textSub }}>{t.ts ? fmtClock(new Date(t.ts)) : "—"}</span>
-          <span style={{ width: 5, height: 5, marginTop: 6, borderRadius: "50%", background: T.green }} />
+        <div key={i} style={{ display: "grid", gridTemplateColumns: "48px 8px 1fr", gap: 8, marginBottom: 8, fontFamily: FONT_UI, fontSize: 12, lineHeight: 1.45 }}>
+          <span style={{ fontFamily: FONT_MONO, fontSize: 10.5, color: T.textMuted, paddingTop: 1 }}>{t.ts ? fmtClock(new Date(t.ts)) : "—"}</span>
+          <span style={{ width: 5, height: 5, marginTop: 7, borderRadius: "50%", background: T.green }} />
           <span><span style={{ color: T.text }}>{t.tool}</span> <span style={{ color: T.textSub }}>{(t.out || "").replace(/\s+/g, " ").slice(0, 90)}</span></span>
         </div>
       ))}

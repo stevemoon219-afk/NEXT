@@ -70,8 +70,11 @@ def results() -> dict:
     if not _session or not _session.root:
         return {"status": "idle", "nodes": []}
     nodes: list[dict] = []
+    counter = 0
     def _flatten(node: RNode, parent: str = None):
-        nid = f"d{node.depth}-{node.query[:20].replace(' ', '_')}"
+        nonlocal counter
+        counter += 1
+        nid = f"d{node.depth}-{counter}-{node.query[:20].replace(' ', '_')}"
         nodes.append({
             "id":      nid,
             "parent":  parent,

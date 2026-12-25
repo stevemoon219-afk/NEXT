@@ -54,7 +54,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .widget { display: flex; flex-direction: column; height: 100%; width: 432px }
 header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 6px 18px }
 header b { font-weight: 600; letter-spacing: .12em; font-size: 12.5px }
-header .label { flex: 1; color: #8b909a }
+header .label { flex: 1; color: #a1a8b5 }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); transition: background .3s }
 .icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: #9ba0ab; flex: none; transition: background .15s, color .15s }
 .icon:hover { background: #ffffff17; color: #fff }
@@ -66,13 +66,13 @@ header .label { flex: 1; color: #8b909a }
 .stealth .turn.user { background: #15171b }
 .turn.assistant { align-self: flex-start; background: #16181d; border-bottom-left-radius: 6px }
 .turn.notice { align-self: center; text-align: center }
-.empty { color: #8b909a; text-align: center; margin: auto 30px !important }
+.empty { color: #9ca3b2; text-align: center; margin: auto 30px !important }
 .strip { height: 0; padding: 0 20px; transition: height .3s ease; overflow: hidden; display: flex; align-items: center }
 .strip.on { height: 36px }
 .entry { display: flex; align-items: flex-end; gap: 4px; margin: 4px 8px 8px; padding: 5px 5px 5px 14px; border-radius: 20px; background: #16181d; box-shadow: inset 0 0 0 1px #ffffff10 }
 .entry:focus-within { box-shadow: inset 0 0 0 1px #ffffff26 }
 textarea { flex: 1; resize: none; border: 0; outline: 0; background: none; color: inherit; font: inherit; padding: 5px 0; field-sizing: content; max-height: 100px; user-select: text }
-textarea::placeholder { color: #8b909a }
+textarea::placeholder { color: #9ca3b2 }
 .mic.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent) }
 .send, .send:hover { background: #eceef2; color: #05070f }
 .send:hover { filter: brightness(1.15) }
@@ -81,6 +81,11 @@ textarea::placeholder { color: #8b909a }
 textarea:focus-visible { outline: 0 }
 ::-webkit-scrollbar { width: 5px }
 ::-webkit-scrollbar-thumb { background: #ffffff26; border-radius: 3px }
+
+@media (prefers-contrast: more) {
+  .island.active, .island.expanded { box-shadow: 0 0 0 1.5px rgb(255 255 255 / .45), 0 10px 26px rgb(0 0 0 / .65) }
+  .entry { box-shadow: inset 0 0 0 1.5px #ffffff38 }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .island, .island.active.error, .island > *, .lip, .strip { transition-duration: .01s; animation: none }

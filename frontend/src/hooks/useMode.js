@@ -1,6 +1,6 @@
 import { useState, useCallback } from "react";
 
-const BUILD_KW = ["build","create","make","code","write","design","develop","generate","prototype","implement","scaffold","draft"];
+const BUILD_RE = /\b(build|create|make|code|write|design|develop|generate|prototype|implement|scaffold|draft)\b/;
 
 // Teach phrases — checked as whole phrases with negative-form exclusions
 const TEACH_PHRASES = [
@@ -9,19 +9,20 @@ const TEACH_PHRASES = [
   "what happens when", "why does", "how do i", "show me how",
 ];
 
-// Negative contractions that would falsely match — e.g. "why doesn't" contains "why does"
 const DEEP_PHRASES = ["think hard", "think deeply", "think it through", "deep dive", "deep think", "plan out", "work through", "reason through", "carefully analyze", "thoroughly"];
 
-const TEACH_EXCLUSIONS = ["doesn't","don't","didn't","can't","won't","isn't","aren't","wasn't"];
+const NEG_AFTER_RE = /^(?:n't|\s+not\b)/;
 
 export function detectIntent(text) {
   const t = text.toLowerCase();
-  const isBuild = BUILD_KW.some(k => t.includes(k));
+  const isBuild = BUILD_RE.test(t);
   const isTeach = TEACH_PHRASES.some(phrase => {
-    if (!t.includes(phrase)) return false;
-    // Check that the phrase isn't immediately followed by a negative contraction
-    const after = t.slice(t.indexOf(phrase) + phrase.length);
-    if (TEACH_EXCLUSIONS.some(neg => after.trimStart().startsWith(neg.slice(1)))) return false;
+    const idx = t.indexOf(phrase);
+    if (idx === -1) return false;
+    // Check that the phrase isn't a negative form (e.g. "why doesn't", "how does not")
+    if (NEG_AFTER_RE.test(t.slice(idx + phrase.length))) return false;
+    // Ensure word boundary before the phrase
+    if (idx > 0 && /[a-z0-9]/.test(t[idx - 1])) return false;
     return true;
   });
   if (DEEP_PHRASES.some(k => t.includes(k))) return "deep";

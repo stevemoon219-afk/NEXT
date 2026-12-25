@@ -20,7 +20,6 @@ function classify(landmarks) {
   const thumb_tip  = lm[4];
   const index_tip  = lm[8];
   const middle_tip = lm[12];
-  const ring_tip   = lm[16];
   const pinky_tip  = lm[20];
   const index_pip  = lm[6];
   const middle_pip = lm[10];
@@ -50,20 +49,23 @@ export function useGesture(videoRef, enabled = false) {
   const landmarkerRef = useRef(null);
   const rafRef        = useRef(null);
   const lastTimeRef   = useRef(0);
+  const detectRef     = useRef(null);
 
   const detect = useCallback(async (time) => {
     if (!enabled || !landmarkerRef.current || !videoRef.current) return;
     if (time - lastTimeRef.current < 66) { // ~15fps
-      rafRef.current = requestAnimationFrame(detect);
+      rafRef.current = requestAnimationFrame(t => detectRef.current?.(t));
       return;
     }
     lastTimeRef.current = time;
     try {
       const results = landmarkerRef.current.detectForVideo(videoRef.current, time);
       setGesture(classify(results.landmarks));
-    } catch {}
-    rafRef.current = requestAnimationFrame(detect);
+    } catch { /* ignore transient frame errors */ }
+    rafRef.current = requestAnimationFrame(t => detectRef.current?.(t));
   }, [enabled, videoRef]);
+
+  useEffect(() => { detectRef.current = detect; }, [detect]);
 
   useEffect(() => {
     if (!enabled) return;

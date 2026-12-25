@@ -29,8 +29,10 @@ export default function SettingsModal({ onClose, onSaved, ttsEnabled, onToggleTt
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={e => e.stopPropagation()} role="dialog" aria-modal>
         <div className="modal-header">
-          <span>⚙ SETTINGS</span>
-          <button className="modal-close" onClick={onClose} aria-label="Close">✕</button>
+          <span>Settings</span>
+          <button className="modal-close" onClick={onClose} aria-label="Close">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
         </div>
 
         <div className="modal-body">

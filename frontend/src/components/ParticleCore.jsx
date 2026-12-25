@@ -1,4 +1,7 @@
 import { useEffect, useRef } from "react";
+import { STATUS_ACCENT, hexRgb } from "../theme";
+
+const rgbArr = hex => hexRgb(hex).split(",").map(Number);
 
 export default function ParticleCore({ status, paused = false }) {
   const pausedRef = useRef(paused);
@@ -12,167 +15,203 @@ export default function ParticleCore({ status, paused = false }) {
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 
     const resize = () => {
-      // Use offsetWidth/Height so we catch container-driven size changes,
-      // not just window resize events
-      canvas.width  = canvas.offsetWidth  * dpr;
-      canvas.height = canvas.offsetHeight * dpr;
+      canvas.width  = Math.max(1, canvas.offsetWidth)  * dpr;
+      canvas.height = Math.max(1, canvas.offsetHeight) * dpr;
     };
     resize();
     window.addEventListener("resize", resize);
-    // Also watch the canvas element itself so sidebar toggles trigger a resize
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
 
-    const N = 900;
+    // Fibonacci sphere — uniform distribution over the full surface
+    const N = 720;
     const pts = Array.from({ length: N }, (_, i) => {
-      const phi = Math.acos(1 - 2 * (i + 0.5) / N);
-      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      const y = 1 - (i / (N - 1)) * 2;
+      const rad = Math.sqrt(Math.max(0, 1 - y * y));
+      const theta = Math.PI * (3 - Math.sqrt(5)) * i;
       return {
-        phi, theta,
+        x0: Math.cos(theta) * rad,
+        y0: y,
+        z0: Math.sin(theta) * rad,
         tw: Math.random() * Math.PI * 2,
-        sz: 0.5 + Math.random() * 1.4,
-        nIdx: [],
+        sz: 0.65 + Math.random() * 1.25,
       };
     });
 
-    // Pre-compute neighbor pairs for connection lines
+    // Evenly distributed 3D chord-distance neighbors across the entire sphere (no pole clustering)
     const PAIRS = [];
-    for (let i = 0; i < N; i++) {
+    const seen = new Set();
+    const MAX_DIST_SQ = 0.21 * 0.21;
+    const MAX_PER_NODE = 2;
+    const deg = new Uint8Array(N);
+    for (let i = 0; i < N; i += 2) {
+      if (deg[i] >= MAX_PER_NODE) continue;
+      const a = pts[i];
       for (let j = i + 1; j < N; j++) {
-        const dPhi = pts[i].phi - pts[j].phi;
-        const dTheta = pts[i].theta - pts[j].theta;
-        if (Math.abs(dPhi) < 0.18 && Math.abs(dTheta % (Math.PI * 2)) < 0.18) {
-          PAIRS.push([i, j]);
-          if (PAIRS.length > 600) break;
+        if (deg[j] >= MAX_PER_NODE) continue;
+        const b = pts[j];
+        const dx = a.x0 - b.x0, dy = a.y0 - b.y0, dz = a.z0 - b.z0;
+        if (dx * dx + dy * dy + dz * dz < MAX_DIST_SQ) {
+          const key = i * N + j;
+          if (!seen.has(key)) {
+            seen.add(key);
+            PAIRS.push([i, j]);
+            deg[i]++; deg[j]++;
+            if (deg[i] >= MAX_PER_NODE) break;
+          }
         }
       }
-      if (PAIRS.length > 600) break;
     }
 
-    let rot = 0, frame = 0, raf;
+    const COLOR = Object.fromEntries(
+      Object.entries(STATUS_ACCENT).map(([k, hex]) => [k, rgbArr(hex)])
+    );
 
-    const COLOR = { STANDBY: [14, 165, 233], LISTENING: [0, 255, 153], PROCESSING: [255, 170, 0], SPEAKING: [170, 68, 255], ERROR: [255, 68, 68] };
+    let rot = 0;
+    let colorCur = [...(COLOR[stateRef.current] || COLOR.STANDBY)];
+    let scaleCur = 1;
+    let last = performance.now();
+    let raf, idle;
 
-    let idle;
-    const tick = () => {
-      // Paused (e.g. map takeover covers the canvas): idle cheaply instead of drawing
-      if (pausedRef.current) { idle = setTimeout(tick, 250); return; }
+    const tick = (now = performance.now()) => {
+      if (pausedRef.current) {
+        last = now;
+        idle = setTimeout(() => { raf = requestAnimationFrame(tick); }, 250);
+        return;
+      }
+
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const still = !!reducedMotion?.matches;
       const st = stateRef.current;
-      const [r, g, b] = COLOR[st] || COLOR.STANDBY;
+      const targetColor = COLOR[st] || COLOR.STANDBY;
+      const lerp = 1 - Math.exp(-dt * 5);
+      for (let c = 0; c < 3; c++) colorCur[c] += (targetColor[c] - colorCur[c]) * lerp;
+      const r = Math.round(colorCur[0]), g = Math.round(colorCur[1]), b = Math.round(colorCur[2]);
+
       const W = canvas.width, H = canvas.height;
       ctx.clearRect(0, 0, W, H);
 
-      const t = performance.now() / 1000;
-      const speed = st === "SPEAKING" ? 0.007 : st === "LISTENING" ? 0.006 : st === "PROCESSING" ? 0.0055 : 0.004;
-      rot += speed; frame++;
+      const t = now / 1000;
+      const speed = still ? 0 : st === "SPEAKING" ? 0.36 : st === "LISTENING" ? 0.3 : st === "PROCESSING" ? 0.42 : 0.16;
+      rot += speed * dt;
 
       const cx = W / 2, cy = H / 2;
-      const baseR = Math.min(W, H) * 0.36;
-      let radiusScale = 1;
-      if (st === "STANDBY") {
-        radiusScale = 1 + 0.025 * Math.sin(t * 1.1);
-      } else if (st === "LISTENING") {
-        radiusScale = 1.04 + 0.03 * Math.sin(t * 2.4);
-      } else if (st === "PROCESSING") {
-        radiusScale = 0.98 + 0.02 * Math.sin(t * 1.7);
-      } else if (st === "SPEAKING") {
-        // Multi-frequency organic breathing (from Nexus OrbWindow)
-        radiusScale = 1
-          + 0.085 * Math.sin(t * 3.9)
-          + 0.052 * Math.sin(t * 7.1)
-          + 0.030 * Math.sin(t * 13.5)
-          + 0.016 * Math.sin(t * 2.4);
-        radiusScale = Math.max(0.84, Math.min(1.22, radiusScale));
+      const baseR = Math.min(W, H) * 0.34;
+      let targetScale = 1;
+      if (!still) {
+        if (st === "STANDBY")    targetScale = 1 + 0.02 * Math.sin(t * 1.1);
+        else if (st === "LISTENING")  targetScale = 1.04 + 0.03 * Math.sin(t * 2.5);
+        else if (st === "PROCESSING") targetScale = 0.97 + 0.022 * Math.sin(t * 2.0);
+        else if (st === "SPEAKING") {
+          targetScale = 1 + 0.07 * Math.sin(t * 4.0) + 0.04 * Math.sin(t * 7.3) + 0.02 * Math.sin(t * 13.1);
+          targetScale = Math.max(0.88, Math.min(1.16, targetScale));
+        }
       }
-      const R = baseR * radiusScale;
+      scaleCur += (targetScale - scaleCur) * (1 - Math.exp(-dt * 8));
+      const R = baseR * scaleCur;
 
-      // Outer rings
-      const pulse = st !== "STANDBY" ? 0.04 + 0.02 * Math.sin(frame * 0.08) : 0;
-      [1.05, 1.15].forEach((scale, idx) => {
+      // Soft ambient halo
+      const grad = ctx.createRadialGradient(cx, cy, R * 0.05, cx, cy, R * 1.25);
+      grad.addColorStop(0, `rgba(${r},${g},${b},0.13)`);
+      grad.addColorStop(0.55, `rgba(${r},${g},${b},0.035)`);
+      grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * 1.25, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle guide rings
+      [1.08, 1.18].forEach((scale, idx) => {
         ctx.beginPath();
-        ctx.arc(cx, cy, R * (scale + pulse), 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(${r},${g},${b},${idx === 0 ? 0.08 : 0.04})`;
+        ctx.arc(cx, cy, R * scale, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(${r},${g},${b},${idx === 0 ? 0.1 : 0.045})`;
         ctx.lineWidth = dpr;
         ctx.stroke();
       });
 
-      // Listening: concentric expanding ripple rings
-      if (st === "LISTENING") {
+      // Listening: concentric ripple rings
+      if (st === "LISTENING" && !still) {
         for (let i = 0; i < 3; i++) {
-          const age = (t * 0.75 + i / 3) % 1;
-          const rr = R * (1.06 + age * 0.42);
-          const alpha = 0.45 * (1 - age);
+          const age = (t * 0.72 + i / 3) % 1;
           ctx.beginPath();
-          ctx.arc(cx, cy, rr, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
-          ctx.lineWidth = 1.5 * dpr;
+          ctx.arc(cx, cy, R * (1.06 + age * 0.36), 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(${r},${g},${b},${(0.42 * (1 - age)).toFixed(3)})`;
+          ctx.lineWidth = 1.4 * dpr;
           ctx.stroke();
         }
       }
 
-      // Processing: rotating orbital arc
-      if (st === "PROCESSING") {
-        const startAng = t * 3.6;
-        ctx.beginPath();
-        ctx.arc(cx, cy, R * 1.14, startAng, startAng + (115 * Math.PI) / 180);
-        ctx.strokeStyle = `rgba(${r},${g},${b},0.65)`;
-        ctx.lineWidth = 2.5 * dpr;
+      // Processing: dual smooth orbital arcs
+      if (st === "PROCESSING" && !still) {
+        const a0 = t * 2.8;
         ctx.lineCap = "round";
+        ctx.lineWidth = 2 * dpr;
+        ctx.strokeStyle = `rgba(${r},${g},${b},0.65)`;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 1.16, a0, a0 + 1.8);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(${r},${g},${b},0.28)`;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 1.24, -a0 * 0.7, -a0 * 0.7 + 1.1);
         ctx.stroke();
         ctx.lineCap = "butt";
       }
 
-      // Project all particles
+      // Rotate slightly on X for pleasing 3D tilt + Y spin
+      const cosY = Math.cos(rot), sinY = Math.sin(rot);
+      const tilt = 0.22;
+      const cosX = Math.cos(tilt), sinX = Math.sin(tilt);
+
       const proj = pts.map(p => {
-        const th = p.theta + rot;
-        const x = R * Math.sin(p.phi) * Math.cos(th);
-        const y = R * Math.cos(p.phi);
-        const z = R * Math.sin(p.phi) * Math.sin(th);
-        const tw = 0.7 + 0.3 * Math.sin(frame * 0.025 + p.tw);
-        return { x, y, z, sz: p.sz * dpr, tw };
+        const xr = p.x0 * cosY - p.z0 * sinY;
+        const zr = p.x0 * sinY + p.z0 * cosY;
+        const yr = p.y0 * cosX - zr * sinX;
+        const zf = p.y0 * sinX + zr * cosX;
+        const persp = 1 / (1 - zf * 0.16);
+        const tw = still ? 1 : 0.78 + 0.22 * Math.sin(t * 1.8 + p.tw);
+        return { x: xr * R * persp, y: yr * R * persp, z: zf, sz: p.sz * dpr * persp, tw };
       });
 
-      // Draw connection lines (front-facing pairs only)
-      PAIRS.forEach(([i, j]) => {
-        const a = proj[i], b2 = proj[j];
-        if (a.z < 0 || b2.z < 0) return;
-        const da = (a.z / R + 1) / 2;
-        const db2 = (b2.z / R + 1) / 2;
-        const alpha = Math.min(da, db2) * 0.12;
-        ctx.beginPath();
+      // Draw front-facing mesh lines in a single batched path
+      ctx.beginPath();
+      for (let k = 0; k < PAIRS.length; k++) {
+        const a = proj[PAIRS[k][0]], b2 = proj[PAIRS[k][1]];
+        if (a.z < -0.1 || b2.z < -0.1) continue;
         ctx.moveTo(cx + a.x, cy + a.y);
         ctx.lineTo(cx + b2.x, cy + b2.y);
-        ctx.strokeStyle = `rgba(${r},${g},${b},${alpha})`;
-        ctx.lineWidth = 0.5 * dpr;
-        ctx.stroke();
-      });
+      }
+      ctx.strokeStyle = `rgba(${r},${g},${b},0.11)`;
+      ctx.lineWidth = 0.65 * dpr;
+      ctx.stroke();
 
-      // Sort and draw particles
+      // Depth-sorted particles
       proj.sort((a, b2) => a.z - b2.z);
-      proj.forEach(({ x, y, z, sz, tw }) => {
-        const d = (z / R + 1) / 2;
-        const alpha = (0.05 + d * 0.95) * tw;
-        const s = sz * (0.2 + d * 0.9);
+      for (let i = 0; i < proj.length; i++) {
+        const p = proj[i];
+        const d = (p.z + 1) * 0.5;
+        const alpha = (0.08 + d * 0.88) * p.tw;
+        const rad = p.sz * (0.4 + d * 0.72);
         ctx.beginPath();
-        ctx.arc(cx + x, cy + y, s, 0, Math.PI * 2);
+        ctx.arc(cx + p.x, cy + p.y, rad, 0, Math.PI * 2);
         ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(2)})`;
         ctx.fill();
-      });
+      }
 
-      // Core glow
-      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, R * 0.35);
-      grad.addColorStop(0, `rgba(${r},${g},${b},0.12)`);
-      grad.addColorStop(1, `rgba(${r},${g},${b},0)`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
-
-      raf = requestAnimationFrame(tick);
+      if (!still) raf = requestAnimationFrame(tick);
+      else idle = setTimeout(() => { raf = requestAnimationFrame(tick); }, 350);
     };
-    tick();
+    raf = requestAnimationFrame(tick);
 
-    return () => { cancelAnimationFrame(raf); clearTimeout(idle); window.removeEventListener("resize", resize); ro.disconnect(); };
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(idle);
+      window.removeEventListener("resize", resize);
+      ro.disconnect();
+    };
   }, []);
 
   return <canvas ref={ref} style={{ width: "100%", height: "100%", display: "block" }} />;

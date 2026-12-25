@@ -4,6 +4,7 @@ Fetches RSS feeds from tech/world sources, caches for 15 min,
 and returns structured items for the NewsScroll component.
 """
 import asyncio
+import html
 import re
 import time
 from dataclasses import dataclass, asdict
@@ -35,17 +36,28 @@ _fetched_at: float = 0
 
 def _parse_rss(xml: str, source: str) -> list[NewsItem]:
     items = []
-    entries = re.findall(r"<item>(.*?)</item>", xml, re.DOTALL)[:6]
+    # Support both RSS <item> and Atom <entry> feeds (e.g. The Verge)
+    entries = re.findall(r"<item[^>]*>(.*?)</item>", xml, re.DOTALL)[:6]
+    is_atom = False
+    if not entries:
+        entries = re.findall(r"<entry[^>]*>(.*?)</entry>", xml, re.DOTALL)[:6]
+        is_atom = True
     for entry in entries:
         def tag(t: str) -> str:
             m = re.search(fr"<{t}[^>]*>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</{t}>",
                           entry, re.DOTALL)
-            return re.sub(r"<[^>]+>", "", m.group(1) if m else "").strip()[:300]
+            raw = html.unescape(m.group(1) if m else "")
+            return re.sub(r"<[^>]+>", "", raw).strip()[:300]
 
         title = tag("title")
-        desc  = tag("description")[:200]
-        link  = tag("link")
-        pub   = tag("pubDate")
+        desc  = (tag("summary") or tag("content") if is_atom else tag("description"))[:200]
+        if is_atom:
+            lm = re.search(r'<link[^>]+href=["\']([^"\']+)["\']', entry)
+            link = html.unescape(lm.group(1)).strip() if lm else tag("link")
+            pub = tag("updated") or tag("published")
+        else:
+            link = tag("link")
+            pub = tag("pubDate")
         if title:
             items.append(NewsItem(title=title, summary=desc,
                                   source=source, url=link, published=pub))

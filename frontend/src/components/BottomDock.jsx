@@ -59,7 +59,6 @@ export default function BottomDock({
   showSidebars, onToggleSidebars,
   showMap,      onToggleMap,
   inputVal, onInputChange, onSubmit,
-  onInterruptCb,
 }) {
   const isSpeaking   = status === "SPEAKING";
   const isListening  = status === "LISTENING";

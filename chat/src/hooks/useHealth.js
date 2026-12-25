@@ -6,9 +6,19 @@
  *   latency  ms (last successful check)
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { healthCheck, getAuthToken } from '../api.js';
+import { healthCheck, getAuthToken, getBackendUrl } from '../api.js';
 
 const INTERVAL_MS = 30_000;
+
+function isLoopbackBackend() {
+  try {
+    const target = getBackendUrl() || window.location.origin;
+    const host = new URL(target, window.location.origin).hostname;
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
 
 export function useHealth() {
   const [status,  setStatus]  = useState('checking');
@@ -24,8 +34,8 @@ export function useHealth() {
       return;
     }
 
-    // Backend is reachable. If it requires a token and we don't have one, flag it.
-    if (auth && !getAuthToken()) {
+    // Backend exempts loopback requests (backend/main.py); only flag missing token remotely.
+    if (auth && !isLoopbackBackend() && !getAuthToken()) {
       setStatus('unauthorized');
     } else {
       setStatus('ok');

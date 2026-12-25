@@ -28,11 +28,13 @@ export async function chat(body, onEvent, signal) {
   const reader = res.body.getReader(), dec = new TextDecoder(), parse = createSseParser();
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) throw new Error('The reply was cut off.');
-    for (const ev of parse(dec.decode(value, { stream: true }))) {
-      if (ev.type === 'error') throw new Error(ev.error || 'Something went wrong.');
-      if (ev.type === 'done') return ev;
-      onEvent(ev);
+    if (value) {
+      for (const ev of parse(dec.decode(value, { stream: !done }))) {
+        if (ev.type === 'error') throw new Error(ev.error || 'Something went wrong.');
+        if (ev.type === 'done') return ev;
+        onEvent(ev);
+      }
     }
+    if (done) throw new Error('The reply was cut off.');
   }
 }

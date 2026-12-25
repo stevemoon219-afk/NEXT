@@ -17,6 +17,8 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { T, FONT_UI, FONT_MONO } from "../theme";
+import { Button, IconButton } from "./shell/ui";
 
 const ESRI_SAT = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 const OMT_URL  = "https://tiles.openfreemap.org/planet";
@@ -25,17 +27,17 @@ const PREFS_KEY = "next_map_prefs";
 
 const MAP_DEFAULTS = {
   base:          "satellite",  // satellite | dark
-  accent:        "#00ff88",
-  satBrightness: 0.62,         // 0.2 – 1
+  accent:        "#4f8cff",
+  satBrightness: 0.68,         // 0.2 – 1
   pitch:         0,            // 0 – 70  (>0 = 3D)
   orbit:         false,        // slow auto-rotate
   buildings:     true,         // 3D extrusions (zoom ≥ 14)
   roads:         true,
   labels:        true,
   water:         true,
-  roadGlow:      1,            // 0 – 2
-  grid:          true,
-  scan:          true,
+  roadGlow:      0.8,          // 0 – 2
+  grid:          false,
+  scan:          false,
   vignette:      true,
   zoom:          12,
 };
@@ -184,7 +186,7 @@ function Toggle({ on, onChange }) {
   return <button type="button" className={"mp-toggle" + (on ? " on" : "")} onClick={() => onChange(!on)}><i /></button>;
 }
 
-export default function MapView({ query = "New York", onPrefsChange }) {
+export default function MapView({ query = "New York", onPrefsChange, onClose }) {
   const containerRef = useRef(null);
   const mapRef       = useRef(null);
   const markerRef    = useRef(null);
@@ -307,25 +309,25 @@ export default function MapView({ query = "New York", onPrefsChange }) {
         @keyframes rSpin  { from{transform:translate(-50%,-50%) rotate(0)} to{transform:translate(-50%,-50%) rotate(360deg)} }
         @keyframes satScan { 0%{top:-1px} 100%{top:100%} }
 
-        .mp-btn { font-family:'Share Tech Mono',monospace; font-size:8px; letter-spacing:.22em; color:rgba(var(--acc-rgb),.75);
-                  background:rgba(4,4,16,.55); border:1px solid rgba(var(--acc-rgb),.28); padding:5px 9px; cursor:pointer; pointer-events:auto; }
-        .mp-btn:hover, .mp-btn.on { background:rgba(var(--acc-rgb),.12); color:var(--acc); }
-        .mp-panel { position:absolute; top:78px; right:18px; z-index:7; width:236px; pointer-events:auto;
-                    background:rgba(4,6,14,.86); border:1px solid rgba(var(--acc-rgb),.25); backdrop-filter:blur(8px);
-                    padding:12px 12px 10px; font-family:'Share Tech Mono',monospace; color:rgba(var(--acc-rgb),.8); font-size:9px; letter-spacing:.12em; }
-        .mp-h { font-size:7px; letter-spacing:.26em; opacity:.5; margin:10px 0 5px; }
-        .mp-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:5px 0; }
-        .mp-row > span { opacity:.85; }
-        .mp-row input[type=range] { width:110px; accent-color:var(--acc); }
-        .mp-row input[type=color] { width:28px; height:18px; border:1px solid rgba(var(--acc-rgb),.3); background:transparent; padding:0; cursor:pointer; }
-        .mp-row select { background:rgba(0,0,0,.5); color:var(--acc); border:1px solid rgba(var(--acc-rgb),.3); font:inherit; font-size:8px; letter-spacing:.1em; padding:2px 4px; }
-        .mp-toggle { width:28px; height:14px; border-radius:7px; border:1px solid rgba(var(--acc-rgb),.35); background:rgba(0,0,0,.4); position:relative; cursor:pointer; padding:0; }
-        .mp-toggle i { position:absolute; top:2px; left:2px; width:8px; height:8px; border-radius:50%; background:rgba(var(--acc-rgb),.35); transition:left .15s; }
-        .mp-toggle.on { border-color:var(--acc); } .mp-toggle.on i { left:16px; background:var(--acc); box-shadow:0 0 6px var(--acc); }
-        .mp-search { width:100%; box-sizing:border-box; background:rgba(0,0,0,.5); border:1px solid rgba(var(--acc-rgb),.3); color:var(--acc);
-                     font:inherit; font-size:9px; letter-spacing:.1em; padding:5px 7px; outline:none; }
-        .mp-search::placeholder { color:rgba(var(--acc-rgb),.35); }
-        .mp-reset { margin-top:8px; width:100%; }
+        .mp-btn { font-family:${FONT_UI}; font-size:12px; font-weight:500; color:${T.textSub};
+                  background:${T.panelSolid}; backdrop-filter:${T.blur}; border:1px solid ${T.border};
+                  border-radius:9px; padding:6px 11px; cursor:pointer; pointer-events:auto; transition:background .15s,color .15s; }
+        .mp-btn:hover, .mp-btn.on { background:rgba(255,255,255,0.12); color:${T.text}; }
+        .mp-panel { position:absolute; top:56px; right:16px; z-index:7; width:256px; max-height:calc(100% - 140px); overflow-y:auto; pointer-events:auto;
+                    background:${T.panelSolid}; border:1px solid ${T.border}; border-radius:${T.radius}px; backdrop-filter:${T.blur};
+                    box-shadow:0 18px 50px rgba(0,0,0,0.45);
+                    padding:14px; font-family:${FONT_UI}; color:${T.text}; font-size:12px; }
+        .mp-h { font-size:11px; font-weight:600; color:${T.textMuted}; margin:12px 0 6px; }
+        .mp-h:first-of-type { margin-top:4px; }
+        .mp-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:7px 0; }
+        .mp-row > span { color:${T.textSub}; }
+        .mp-row input[type=range] { width:116px; accent-color:var(--acc); }
+        .mp-row input[type=color] { width:28px; height:20px; border:1px solid ${T.border}; border-radius:4px; background:transparent; padding:0; cursor:pointer; }
+        .mp-row select { background:rgba(255,255,255,0.06); color:${T.text}; border:1px solid ${T.border}; border-radius:7px; font:inherit; font-size:12px; padding:3px 6px; }
+        .mp-toggle { width:32px; height:18px; border-radius:9px; border:none; background:rgba(255,255,255,0.14); position:relative; cursor:pointer; padding:0; transition:background .15s; }
+        .mp-toggle i { position:absolute; top:2.5px; left:3px; width:13px; height:13px; border-radius:50%; background:#05070f; transition:left .15s; }
+        .mp-toggle.on { background:var(--acc); } .mp-toggle.on i { left:16px; }
+        .mp-reset { margin-top:10px; width:100%; }
       `}</style>
 
       {/* Map canvas — no CSS filter here: keep the WebGL surface cheap to composite */}
@@ -333,11 +335,11 @@ export default function MapView({ query = "New York", onPrefsChange }) {
 
       {prefs.vignette && (
         <div style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 2,
-          background: "radial-gradient(ellipse 85% 80% at 50% 50%, transparent 55%, rgba(4,4,16,0.70) 100%)" }} />
+          background: "radial-gradient(ellipse 85% 80% at 50% 50%, transparent 58%, rgba(6,9,19,0.62) 100%)" }} />
       )}
       {prefs.grid && (
         <div style={{ position: "absolute", inset: 0, pointerEvents: "none", zIndex: 2,
-          backgroundImage: `radial-gradient(rgba(${ar},${ag},${ab},0.06) 1px, transparent 1px)`, backgroundSize: "44px 44px" }} />
+          backgroundImage: `radial-gradient(rgba(${ar},${ag},${ab},0.08) 1px, transparent 1px)`, backgroundSize: "44px 44px" }} />
       )}
       {prefs.scan && (
         <div style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none", zIndex: 3 }}>
@@ -347,85 +349,82 @@ export default function MapView({ query = "New York", onPrefsChange }) {
         </div>
       )}
 
-      {/* Corner brackets */}
-      {[{ top: 0, left: 0 }, { top: 0, right: 0 }, { bottom: 0, left: 0 }, { bottom: 0, right: 0 }].map((s, i) => (
-        <div key={i} style={{ position: "absolute", ...s, width: 30, height: 30, pointerEvents: "none", zIndex: 4,
-          borderTop:    "top" in s    ? `1px solid rgba(${ar},${ag},${ab},0.28)` : undefined,
-          borderBottom: "bottom" in s ? `1px solid rgba(${ar},${ag},${ab},0.28)` : undefined,
-          borderLeft:   "left" in s   ? `1px solid rgba(${ar},${ag},${ab},0.28)` : undefined,
-          borderRight:  "right" in s  ? `1px solid rgba(${ar},${ag},${ab},0.28)` : undefined }} />
-      ))}
-
-      {/* Location label — top-left */}
-      <div style={{ position: "absolute", top: 50, left: 18, display: "flex", alignItems: "center", gap: 8, pointerEvents: "none", zIndex: 5 }}>
-        <div style={{ width: 5, height: 5, borderRadius: "50%", flexShrink: 0,
-          background: locating ? "#ffaa00" : prefs.accent, boxShadow: `0 0 8px ${locating ? "#ffaa00" : prefs.accent}`,
-          animation: locating ? "n-pulse 0.55s ease-in-out infinite" : "n-pulse 3s ease-in-out infinite" }} />
-        <span style={{ fontFamily: "'Share Tech Mono', monospace", fontSize: 8, letterSpacing: "0.22em",
-          color: locating ? "rgba(255,170,0,0.75)" : `rgba(${ar},${ag},${ab},0.65)` }}>
-          {locating ? `ACQUIRING · ${label}` : `◈ ${is3D ? "3D" : "SAT"} · ${label}`}
+      {/* Search + location label — top-left */}
+      <div style={{ position: "absolute", top: 12, left: 16, display: "flex", alignItems: "center", gap: 8, zIndex: 6, flexWrap: "wrap" }}>
+        <form onSubmit={e => { e.preventDefault(); if (search.trim()) { setTarget(search.trim()); setSearch(""); } }}
+          style={{ display: "flex", alignItems: "center", gap: 6, padding: "4px 6px 4px 12px", borderRadius: 11, background: T.panelSolid, backdropFilter: T.blur, border: `1px solid ${T.border}` }}>
+          <span style={{ width: 6, height: 6, borderRadius: "50%", flexShrink: 0,
+            background: locating ? T.orange : prefs.accent,
+            animation: locating ? "n-pulse 0.6s ease-in-out infinite" : "none" }} />
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder={label && label !== "—" ? label : "Search place…"}
+            aria-label="Search map location"
+            style={{ width: 170, background: "transparent", border: "none", outline: "none", fontFamily: FONT_UI, fontSize: 12.5, color: T.text }} />
+          <Button type="submit" disabled={!search.trim()} style={{ padding: "4px 9px", fontSize: 11.5 }}>Go</Button>
+        </form>
+        <span style={{ padding: "5px 10px", borderRadius: 9, background: T.panelSolid, backdropFilter: T.blur, border: `1px solid ${T.border}`, fontFamily: FONT_UI, fontSize: 12, color: locating ? T.orange : T.textSub }}>
+          {locating ? `Locating ${label}…` : `${is3D ? "3D" : "2D"} · ${label}`}
         </span>
       </div>
 
       {/* Controls — top-right */}
-      <div style={{ position: "absolute", top: 46, right: 18, display: "flex", gap: 6, zIndex: 6 }}>
-        <button className={"mp-btn" + (is3D ? " on" : "")} onClick={() => set({ pitch: is3D ? 0 : 55 })}>{is3D ? "3D" : "2D"}</button>
-        <button className={"mp-btn" + (prefs.orbit ? " on" : "")} onClick={() => set({ orbit: !prefs.orbit })}>ORBIT</button>
-        <button className={"mp-btn" + (open ? " on" : "")} onClick={() => setOpen(o => !o)}>⚙ MAP</button>
+      <div style={{ position: "absolute", top: 12, right: 16, display: "flex", alignItems: "center", gap: 6, zIndex: 6 }}>
+        <button type="button" className={"mp-btn" + (is3D ? " on" : "")} onClick={() => set({ pitch: is3D ? 0 : 55 })}>{is3D ? "3D" : "2D"}</button>
+        <button type="button" className={"mp-btn" + (prefs.orbit ? " on" : "")} onClick={() => set({ orbit: !prefs.orbit })}>Orbit</button>
+        <button type="button" className={"mp-btn" + (open ? " on" : "")} onClick={() => setOpen(o => !o)}>Layers</button>
+        {onClose && (
+          <IconButton icon="close" title="Close" onClick={onClose}
+            style={{ width: 32, height: 32, background: T.panelSolid, backdropFilter: T.blur, border: `1px solid ${T.border}`, borderRadius: 9 }} />
+        )}
       </div>
 
       {open && (
         <div className="mp-panel">
-          <form onSubmit={e => { e.preventDefault(); if (search.trim()) { setTarget(search.trim()); setSearch(""); } }}>
-            <input className="mp-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="GO TO… (ENTER)" />
-          </form>
-
-          <div className="mp-h">VIEW</div>
-          <Row label="BASE">
+          <div className="mp-h">View</div>
+          <Row label="Base">
             <select value={prefs.base} onChange={e => set({ base: e.target.value })}>
-              <option value="satellite">SATELLITE</option>
-              <option value="dark">DARK VECTOR</option>
+              <option value="satellite">Satellite</option>
+              <option value="dark">Dark vector</option>
             </select>
           </Row>
-          <Row label="ACCENT"><input type="color" value={prefs.accent} onChange={e => set({ accent: e.target.value })} /></Row>
-          <Row label="SAT LIGHT"><input type="range" min="0.2" max="1" step="0.02" value={prefs.satBrightness} onChange={e => set({ satBrightness: +e.target.value })} /></Row>
-          <Row label="ZOOM"><input type="range" min="3" max="18" step="1" value={prefs.zoom} onChange={e => { set({ zoom: +e.target.value }); mapRef.current?.easeTo({ zoom: +e.target.value, duration: 400 }); }} /></Row>
+          <Row label="Accent"><input type="color" value={prefs.accent} onChange={e => set({ accent: e.target.value })} /></Row>
+          <Row label="Brightness"><input type="range" min="0.2" max="1" step="0.02" value={prefs.satBrightness} onChange={e => set({ satBrightness: +e.target.value })} /></Row>
+          <Row label="Zoom"><input type="range" min="3" max="18" step="1" value={prefs.zoom} onChange={e => { set({ zoom: +e.target.value }); mapRef.current?.easeTo({ zoom: +e.target.value, duration: 400 }); }} /></Row>
 
           <div className="mp-h">3D</div>
-          <Row label="TILT"><input type="range" min="0" max="70" step="1" value={prefs.pitch} onChange={e => set({ pitch: +e.target.value })} /></Row>
-          <Row label="BUILDINGS"><Toggle on={prefs.buildings} onChange={v => set({ buildings: v })} /></Row>
-          <Row label="ORBIT"><Toggle on={prefs.orbit} onChange={v => set({ orbit: v })} /></Row>
+          <Row label="Tilt"><input type="range" min="0" max="70" step="1" value={prefs.pitch} onChange={e => set({ pitch: +e.target.value })} /></Row>
+          <Row label="Buildings"><Toggle on={prefs.buildings} onChange={v => set({ buildings: v })} /></Row>
+          <Row label="Orbit"><Toggle on={prefs.orbit} onChange={v => set({ orbit: v })} /></Row>
 
-          <div className="mp-h">LAYERS</div>
-          <Row label="ROADS"><Toggle on={prefs.roads} onChange={v => set({ roads: v })} /></Row>
-          <Row label="ROAD GLOW"><input type="range" min="0" max="2" step="0.1" value={prefs.roadGlow} onChange={e => set({ roadGlow: +e.target.value })} /></Row>
-          <Row label="LABELS"><Toggle on={prefs.labels} onChange={v => set({ labels: v })} /></Row>
-          <Row label="WATER"><Toggle on={prefs.water} onChange={v => set({ water: v })} /></Row>
+          <div className="mp-h">Layers</div>
+          <Row label="Roads"><Toggle on={prefs.roads} onChange={v => set({ roads: v })} /></Row>
+          <Row label="Road glow"><input type="range" min="0" max="2" step="0.1" value={prefs.roadGlow} onChange={e => set({ roadGlow: +e.target.value })} /></Row>
+          <Row label="Labels"><Toggle on={prefs.labels} onChange={v => set({ labels: v })} /></Row>
+          <Row label="Water"><Toggle on={prefs.water} onChange={v => set({ water: v })} /></Row>
 
-          <div className="mp-h">OVERLAYS</div>
-          <Row label="GRID"><Toggle on={prefs.grid} onChange={v => set({ grid: v })} /></Row>
-          <Row label="SCAN LINE"><Toggle on={prefs.scan} onChange={v => set({ scan: v })} /></Row>
-          <Row label="VIGNETTE"><Toggle on={prefs.vignette} onChange={v => set({ vignette: v })} /></Row>
+          <div className="mp-h">Overlays</div>
+          <Row label="Grid"><Toggle on={prefs.grid} onChange={v => set({ grid: v })} /></Row>
+          <Row label="Scan line"><Toggle on={prefs.scan} onChange={v => set({ scan: v })} /></Row>
+          <Row label="Vignette"><Toggle on={prefs.vignette} onChange={v => set({ vignette: v })} /></Row>
 
-          <button className="mp-btn mp-reset" onClick={() => set({ ...MAP_DEFAULTS })}>RESET DEFAULTS</button>
+          <button type="button" className="mp-btn mp-reset" onClick={() => set({ ...MAP_DEFAULTS })}>Reset defaults</button>
         </div>
       )}
 
       {/* Coordinate readout — bottom-left */}
       {coords && !locating && (
-        <div style={{ position: "absolute", bottom: 70, left: 18, fontFamily: "'Share Tech Mono', monospace", pointerEvents: "none", zIndex: 5, lineHeight: 1.7 }}>
-          <div style={{ fontSize: 6, letterSpacing: "0.2em", color: `rgba(${ar},${ag},${ab},0.30)`, marginBottom: 1 }}>COORDINATES</div>
-          <div style={{ fontSize: 9, letterSpacing: "0.11em", color: `rgba(${ar},${ag},${ab},0.58)` }}>{Math.abs(coords.lat).toFixed(5)}° {coords.lat >= 0 ? "N" : "S"}</div>
-          <div style={{ fontSize: 9, letterSpacing: "0.11em", color: `rgba(${ar},${ag},${ab},0.58)` }}>{Math.abs(coords.lng).toFixed(5)}° {coords.lng >= 0 ? "E" : "W"}</div>
-          <div style={{ fontSize: 6, letterSpacing: "0.18em", color: `rgba(${ar},${ag},${ab},0.30)`, marginTop: 3 }}>DRAG · SCROLL · ⌃DRAG TILT · ⇧DRAG ROTATE</div>
+        <div style={{ position: "absolute", bottom: 86, left: 16, padding: "8px 12px", borderRadius: 10, background: T.panelSolid, backdropFilter: T.blur, border: `1px solid ${T.border}`, fontFamily: FONT_MONO, pointerEvents: "none", zIndex: 5, lineHeight: 1.55 }}>
+          <div style={{ fontSize: 11.5, color: T.text }}>
+            {Math.abs(coords.lat).toFixed(4)}° {coords.lat >= 0 ? "N" : "S"} · {Math.abs(coords.lng).toFixed(4)}° {coords.lng >= 0 ? "E" : "W"}
+          </div>
+          <div style={{ fontSize: 10.5, fontFamily: FONT_UI, color: T.textMuted, marginTop: 2 }}>Drag to pan · scroll to zoom · right-drag to tilt</div>
         </div>
       )}
 
       {/* Acquiring overlay */}
       {locating && (
-        <div style={{ position: "absolute", inset: 0, zIndex: 8, background: "rgba(4,4,16,0.35)", display: "flex", alignItems: "center",
-          justifyContent: "center", flexDirection: "column", gap: 12, pointerEvents: "none", animation: "n-fadein 0.3s ease-out" }}>
-          <div style={{ fontSize: 8, letterSpacing: "0.26em", color: `rgba(${ar},${ag},${ab},0.5)`, fontFamily: "monospace" }}>ACQUIRING TARGET</div>
+        <div style={{ position: "absolute", inset: 0, zIndex: 8, background: "rgba(6,9,19,0.28)", display: "flex", alignItems: "center",
+          justifyContent: "center", flexDirection: "column", gap: 10, pointerEvents: "none", animation: "n-fadein 0.25s ease-out" }}>
+          <div style={{ fontSize: 12.5, color: T.text, fontFamily: FONT_UI }}>Locating {label}…</div>
           <div style={{ display: "flex", gap: 6 }}>
             {[0, 1, 2].map(i => <div key={i} style={{ width: 5, height: 5, borderRadius: "50%", background: prefs.accent, animation: `n-pulse 0.8s ${i * 0.15}s infinite` }} />)}
           </div>
@@ -434,9 +433,9 @@ export default function MapView({ query = "New York", onPrefsChange }) {
 
       {/* Init overlay */}
       {!loaded && (
-        <div style={{ position: "absolute", inset: 0, zIndex: 9, background: "#040410", display: "flex", alignItems: "center",
+        <div style={{ position: "absolute", inset: 0, zIndex: 9, background: T.bg, display: "flex", alignItems: "center",
           justifyContent: "center", flexDirection: "column", gap: 12, pointerEvents: "none" }}>
-          <div style={{ fontSize: 8, letterSpacing: "0.26em", color: `rgba(${ar},${ag},${ab},0.4)`, fontFamily: "monospace" }}>LOADING MAP ENGINE</div>
+          <div style={{ fontSize: 13, color: T.textSub, fontFamily: FONT_UI }}>Loading map…</div>
           <div style={{ display: "flex", gap: 6 }}>
             {[0, 1, 2].map(i => <div key={i} style={{ width: 5, height: 5, borderRadius: "50%", background: prefs.accent, animation: `n-pulse 0.8s ${i * 0.18}s infinite` }} />)}
           </div>

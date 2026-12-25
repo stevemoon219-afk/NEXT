@@ -3,14 +3,14 @@ import Icon from "./Icon";
 
 const LIGHT = { close: "#ff5f57", minimize: "#febc2e", zoom: "#28c840" };
 const LightBtn = ({ kind, glyph, title, onClick }) => (
-  <button onClick={onClick} title={title} style={{
+  <button type="button" onClick={onClick} title={title} aria-label={title} style={{
     width: 12, height: 12, borderRadius: "50%", border: "none", padding: 0, cursor: "pointer",
     background: LIGHT[kind], display: "flex", alignItems: "center", justifyContent: "center",
-    fontSize: 8, lineHeight: 1, color: "rgba(0,0,0,0.55)", fontFamily: "system-ui",
-  }}>{glyph}</button>
+    fontSize: 8, lineHeight: 1, color: "rgba(0,0,0,0.65)", fontFamily: "system-ui",
+  }}><span className="tl-glyph">{glyph}</span></button>
 );
 const TrafficLights = ({ onHide, onMinimize, onToggleMaximize }) => (
-  <div style={{ display: "flex", gap: 8, marginRight: 4, WebkitAppRegion: "no-drag" }} title="">
+  <div className="traffic-lights" style={{ display: "flex", gap: 8, marginRight: 4, WebkitAppRegion: "no-drag" }}>
     <LightBtn kind="close" glyph="×" title="Close (hides to the menu bar)" onClick={onHide} />
     <LightBtn kind="minimize" glyph="–" title="Minimize (hides to the menu bar)" onClick={onMinimize} />
     <LightBtn kind="zoom" glyph="⤢" title="Maximize" onClick={onToggleMaximize} />

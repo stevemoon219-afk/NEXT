@@ -11,7 +11,7 @@ import { SnippetCard, SessionCard } from "./components/shell/LeftColumn";
 import { TasksCard, ActivityCard } from "./components/shell/RightColumn";
 import MemoryPanel     from "./components/MemoryPanel";
 import SettingsPanel   from "./components/SettingsPanel";
-import { T, FONT_UI, FONT_MONO, FONT_HEAD, accentFor, hexRgb, rgba } from "./theme";
+import { T, FONT_UI, FONT_HEAD, accentFor, hexRgb, rgba } from "./theme";
 import SchedulePanel   from "./components/SchedulePanel";
 import VaultGraph      from "./components/VaultGraph";
 import InfiniteBoard   from "./components/InfiniteBoard";
@@ -26,8 +26,11 @@ import { useSchedule }  from "./hooks/useSchedule";
 import { useResearch }  from "./hooks/useResearch";
 
 import { API } from "./api";
-const SC = { STANDBY: "#0ea5e9", LISTENING: "#00ff99", PROCESSING: "#ffaa00", SPEAKING: "#a855f7", ERROR: "#ef4444" };
 const MIN_SILENCE = 3000; // ms gap between TTS ending and mic restarting
+const SHUTDOWN_PHRASES = ["shut down", "shutdown", "close next", "go offline", "power down", "stand down", "turn yourself off", "close yourself", "goodbye next"];
+const SLEEP_PHRASES    = ["go to sleep", "sleep mode", "sleep now", "hibernate", "take a rest", "standby mode", "go standby", "rest now", "snooze"];
+const WATCH_ON_RE      = /\b(watch (this|my screen|the screen)|look at (this|my screen|the screen)|keep an eye on (this|my screen|the screen))\b/i;
+const WATCH_OFF_RE     = /\bstop watching\b/i;
 
 // ── Output routing ─────────────────────────────────────────────────────────
 
@@ -70,17 +73,6 @@ const PANEL_ANNOUNCE = {
   split:     "Building and explaining simultaneously, sir.",
 };
 
-// ── Design tokens ─────────────────────────────────────────────────────────
-const DS = {
-  bg:        "rgba(3,3,12,0.52)",
-  border:    "rgba(255,255,255,0.05)",
-  borderSub: "rgba(255,255,255,0.04)",
-  text:      "rgba(255,255,255,0.82)",
-  textSub:   "rgba(255,255,255,0.38)",
-  textMuted: "rgba(255,255,255,0.18)",
-  blur:      "blur(20px) saturate(160%)",
-};
-
 const HEADLINE = { STANDBY: "How can I help?", LISTENING: "Listening…", PROCESSING: "Thinking…" };
 
 export default function Next() {
@@ -106,12 +98,9 @@ export default function Next() {
   const [transcript, setTranscript] = useState("");
   const [response, setResponse] = useState("");
   const [thought,  setThought]  = useState("");     // live thinking summary (think-out-loud)
-  const [runInfo,  setRunInfo]  = useState(null);   // { model, effort, mode } for the current reply
   const [inputVal, setInputVal] = useState("");
   const [log, setLog] = useState([]);
   const [toolLog, setToolLog] = useState([]);
-  const [screenImage, setScreenImage] = useState(null);   // back-compat: first display
-  const [screenImages, setScreenImages] = useState([]);   // all displays
   const [mediaPopups, setMediaPopups] = useState([]);
   const [activated, setActivated] = useState(false);
   const [sleeping,      setSleeping]      = useState(false);
@@ -128,6 +117,7 @@ export default function Next() {
   const [showMap,       setShowMap]       = useState(false);
   const [showMemory,    setShowMemory]    = useState(false);
   const [showSettings,  setShowSettings]  = useState(false);
+  const [winWidth,      setWinWidth]      = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1280));
 
   // Electron menu-bar panel — this build is loaded at /hud/?widget=1 inside a frameless,
   // resizable window; the TopBar becomes the drag handle and gets pin/hide controls.
@@ -150,12 +140,18 @@ export default function Next() {
   const schedule = useSchedule();
   const research = useResearch();
   const [now, setNow] = useState(new Date());
-  const [metrics, setMetrics] = useState({ uptime: 0 });
 
   const { mode, taskName, rawContent, resetMode, appendContent, startMode } = useMode();
   const { streamMessage, streaming } = useStream();
 
   useEffect(() => { statusRef.current = status; }, [status]);
+
+  // Track window width so sidebars gracefully collapse on narrower panels (e.g. Electron default 900 px)
+  useEffect(() => {
+    const onResize = () => setWinWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   // Double-clap detection before activation
   useEffect(() => {
@@ -201,7 +197,7 @@ export default function Next() {
           raf = requestAnimationFrame(check);
         };
         check();
-      } catch {}
+      } catch { /* mic unavailable before activation */ }
     };
 
     const cleanup = () => {
@@ -217,33 +213,25 @@ export default function Next() {
 
   // Clock
   useEffect(() => {
-    const t = setInterval(() => {
-      setNow(new Date());
-      setMetrics(m => ({ ...m, uptime: m.uptime + 1 }));
-    }, 1000);
+    const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
   }, []);
 
-  // Poll screenshot — 5 s normally, 2 s while in watch mode
+  // Poll screenshot while watching — avoids wasteful background captures when idle
   useEffect(() => {
-    if (!activated || !hudVisible) return;
+    if (!activated || !hudVisible || !watching) return;
     const poll = async () => {
-      try {
-        const r = await fetch(`${API}/screenshot`);
-        const d = await r.json();
-        if (d.image) setScreenImage(d.image);
-        if (d.images) setScreenImages(d.images);
-      } catch {}
+      try { await fetch(`${API}/screenshot`); } catch { /* ignore screenshot poll failures */ }
     };
     poll();
-    const t = setInterval(poll, watching ? 2000 : 5000);
+    const t = setInterval(poll, 2000);
     return () => clearInterval(t);
   }, [activated, watching, hudVisible]);
 
   // Auto-restart listening after STANDBY.
   // Always wait MIN_SILENCE ms after TTS ends so the mic never catches NEXT's echo.
   useEffect(() => {
-    if (status !== "STANDBY" || !autoRef.current || !activated || !micAllowed) return;
+    if (status !== "STANDBY" || streaming || !autoRef.current || !activated || !micAllowed) return;
 
     const elapsed = Date.now() - speakEndRef.current;
     const wait    = Math.max(600, MIN_SILENCE - elapsed); // at least 600 ms even on first boot
@@ -255,7 +243,7 @@ export default function Next() {
     }, wait);
 
     return () => clearTimeout(t);
-  }, [status, activated, micAllowed]);
+  }, [status, streaming, activated, micAllowed]);
 
   const stopSpeak = useCallback(() => {
     if (ttsAudioRef.current) {
@@ -307,7 +295,7 @@ export default function Next() {
     // 1. Kill the mic first — completely, before any audio plays
     cancelRecording();
     if (recogRef.current) {
-      try { recogRef.current.abort(); } catch {}
+      try { recogRef.current.abort(); } catch { /* ignore */ }
       recogRef.current = null;
     }
     stopSpeak();
@@ -401,7 +389,7 @@ export default function Next() {
   const shutdown = useCallback(() => {
     speak("Standing by, sir. Neural interface going offline.");
     setTimeout(async () => {
-      try { await fetch(`${API}/shutdown`, { method: "POST" }); } catch {}
+      try { await fetch(`${API}/shutdown`, { method: "POST" }); } catch { /* backend already stopped */ }
       // window.close() is blocked by Chrome for user-opened tabs — show offline screen instead
       setOffline(true);
     }, 2800);
@@ -412,7 +400,7 @@ export default function Next() {
     setTimeout(() => {
       stopSpeak();
       cancelRecording();
-      if (recogRef.current) { try { recogRef.current.abort(); } catch {} recogRef.current = null; }
+      if (recogRef.current) { try { recogRef.current.abort(); } catch { /* ignore */ } recogRef.current = null; }
       autoRef.current = false;
       resetMode();
       setStatus("STANDBY");
@@ -422,11 +410,6 @@ export default function Next() {
       setActivated(false);
     }, 2600);
   }, [speak, resetMode, stopSpeak, cancelRecording]);
-
-  const SHUTDOWN_PHRASES = ["shut down", "shutdown", "close next", "go offline", "power down", "stand down", "turn yourself off", "close yourself", "goodbye next"];
-  const SLEEP_PHRASES    = ["go to sleep", "sleep mode", "sleep now", "hibernate", "take a rest", "standby mode", "go standby", "rest now", "snooze"];
-  const WATCH_ON_RE      = /\b(watch (this|my screen|the screen)|look at (this|my screen|the screen)|keep an eye on (this|my screen|the screen))\b/i;
-  const WATCH_OFF_RE     = /\bstop watching\b/i;
 
   const sendMessage = useCallback(async (text) => {
     if (!text.trim()) return;
@@ -490,10 +473,13 @@ export default function Next() {
         const r = await fetch(`${API}/screenshot`);
         const d = await r.json();
         screens = d.images || (d.image ? [d.image] : []);
-        if (d.image) setScreenImage(d.image);
-        if (d.images) setScreenImages(d.images);
-      } catch {}
+      } catch { /* screenshot unavailable */ }
     }
+
+    const pushMedia = (url, topic = "") => {
+      const id = ++popupIdRef.current;
+      setMediaPopups(prev => [{ id, url, topic }, ...prev].slice(0, 3));
+    };
 
     if (intent !== "normal") {
       // Streaming mode — open workspace/whiteboard panel
@@ -510,8 +496,9 @@ export default function Next() {
         screens,
         onChunk: (chunk) => appendContent(chunk),
         onTool: (t) => setToolLog(prev => [{ ...t, ts: Date.now() }, ...prev].slice(0, 30)),
+        onMedia: (url) => pushMedia(url),
         onThinking: (t) => setThought(prev => (prev + t).slice(-600)),
-        onStart: (info) => { setThought(""); setRunInfo(info); },
+        onStart: () => { setThought(""); },
         onDone: (full, ev) => {
           if (ev?.command) { runCommand(ev.command, ev.reply); return; }
           setThought("");
@@ -522,10 +509,6 @@ export default function Next() {
         },
         onError: (e) => {
           console.warn("stream error:", e);
-          // "ERROR" status is excluded from the response-text render condition and the
-          // auto-restart-listening effect — both would silently swallow this. Route
-          // through the normal spoken-response path instead, same as every other reply,
-          // so the message is seen/heard and listening resumes once it finishes.
           const msg = "Streaming disruption, sir.";
           setResponse(msg);
           setStatus("SPEAKING");
@@ -534,14 +517,20 @@ export default function Next() {
       });
     } else {
       // Streamed reply (tool-capable) — text is collected and post-processed once complete,
-      // while thinking summaries show live in the THINKING line.
+      // while thinking summaries and tool calls update live.
       try {
+        const streamedTools = new Set();
         const data = await new Promise((resolve, reject) => {
           streamMessage({
             message: text, intent: "normal", screens,
             onChunk:    () => {},
+            onTool:     (t) => {
+              streamedTools.add(`${t.tool}:${t.input}`);
+              setToolLog(prev => [{ ...t, ts: Date.now() }, ...prev].slice(0, 30));
+            },
+            onMedia:    (url) => pushMedia(url),
             onThinking: (t) => setThought(prev => (prev + t).slice(-600)),
-            onStart:    (info) => { setThought(""); setRunInfo(info); },
+            onStart:    () => { setThought(""); },
             onDone:     (full, ev) => resolve({ reply: full, tools: ev?.tools || [], media: ev?.media || null, command: ev?.command, commandReply: ev?.reply }),
             onError:    (e) => reject(new Error(e || "stream error")),
           });
@@ -554,17 +543,19 @@ export default function Next() {
         convRef.current = full2;
         setLog([...full2]);
 
-        if (data.tools?.length) {
+        const missedTools = (data.tools || []).filter(t => !streamedTools.has(`${t.tool}:${t.input}`));
+        if (missedTools.length) {
           setToolLog(prev => [
-            ...data.tools.map(t => ({ ...t, ts: Date.now() })),
+            ...missedTools.map(t => ({ ...t, ts: Date.now() })),
             ...prev,
           ].slice(0, 30));
         }
 
         if (data.media) {
-          const id = ++popupIdRef.current;
           const topic = data.tools?.find(t => t.tool === "search_image")?.input?.replace(/.*"topic":"([^"]+)".*/, "$1") || "";
-          setMediaPopups(prev => [{ id, url: data.media, topic }, ...prev].slice(0, 3));
+          setMediaPopups(prev => prev.some(p => p.url === data.media)
+            ? prev
+            : [{ id: ++popupIdRef.current, url: data.media, topic }, ...prev].slice(0, 3));
         }
 
         // Gate: AI is asking for confirmation before a consequential action
@@ -661,7 +652,7 @@ export default function Next() {
     if (sttConfig().stt_engine === "whisper" || window.nextDesktop?.isElectron) { startWhisperVoice(); return; }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { setResponse("Voice recognition unavailable, sir."); return; }
-    if (recogRef.current) { try { recogRef.current.abort(); } catch {} }
+    if (recogRef.current) { try { recogRef.current.abort(); } catch { /* ignore */ } }
 
     const rec = new SR();
     // continuous = true  → browser won't auto-stop on short pauses
@@ -678,7 +669,7 @@ export default function Next() {
     const scheduleStop = () => {
       clearTimeout(silenceTimer);
       silenceTimer = setTimeout(() => {
-        try { rec.stop(); } catch {}
+        try { rec.stop(); } catch { /* ignore */ }
       }, SILENCE_MS);
     };
 
@@ -759,7 +750,7 @@ export default function Next() {
   const interrupt = useCallback(() => {
     stopSpeak();
     cancelRecording();
-    if (recogRef.current) { try { recogRef.current.abort(); } catch {} recogRef.current = null; }
+    if (recogRef.current) { try { recogRef.current.abort(); } catch { /* ignore */ } recogRef.current = null; }
     speakEndRef.current = 0;       // bypass min-silence guard
     statusRef.current = "STANDBY"; // make startVoice think we're idle
     setStatus("STANDBY");
@@ -794,7 +785,7 @@ export default function Next() {
         };
         // Short delay so NEXT's first audio burst doesn't trigger immediately
         setTimeout(check, 600);
-      } catch {}
+      } catch { /* mic unavailable for voice interrupt */ }
     };
     const cleanup = () => {
       cancelled = true;
@@ -842,9 +833,8 @@ export default function Next() {
   const busy  = status === "PROCESSING";
   const fmtTime = d => d.toLocaleTimeString("en-US", { hour12: false });
   const fmtDate = d => d.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
-  const uptime  = `${String(Math.floor(metrics.uptime / 3600)).padStart(2,"0")}:${String(Math.floor((metrics.uptime%3600)/60)).padStart(2,"0")}:${String(metrics.uptime%60).padStart(2,"0")}`;
 
-  // Any content occupying the center stage (sphere docks)
+  // Any content occupying the center stage (sphere docks & pauses)
   const contentActive = panelOpen || fieldMode || showWorkspace || showTeachBoard
     || showMap || showBoard || showMindMap;
 
@@ -853,12 +843,32 @@ export default function Next() {
   const accRgb = hexRgb(accent);
   const overlayOpen = showMemory || showSettings;
   const stageActive = contentActive || overlayOpen;
-  const lastCommand = [...log].reverse().find(m => m.role === "user")?.content || "";
-  const online = !offline;
+  const sidebarsVisible = showSidebars && !stageActive && winWidth >= 960;
+
+  // Escape closes the topmost open overlay or mode panel
+  useEffect(() => {
+    const onKey = e => {
+      if (e.key !== "Escape") return;
+      if (showSettings) { setShowSettings(false); return; }
+      if (showMemory)   { setShowMemory(false); return; }
+      if (showNews)     { setShowNews(false); return; }
+      if (showResearch) { setShowResearch(false); return; }
+      if (showSchedule) { setShowSchedule(false); return; }
+      if (teachCanvas)  { setTeachCanvas(false); return; }
+      if (showBoard)    { setShowBoard(false); return; }
+      if (showMindMap)  { setShowMindMap(false); return; }
+      if (showMap)      { setShowMap(false); return; }
+      if (fieldMode)    { setFieldMode(false); return; }
+      if (panelOpen)    { resetMode(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showSettings, showMemory, showNews, showResearch, showSchedule, teachCanvas, showBoard, showMindMap, showMap, fieldMode, panelOpen, resetMode]);
 
   const closeAll = () => {
     resetMode(); setFieldMode(false); setShowMap(false); setShowBoard(false); setShowMindMap(false);
     setShowSchedule(false); setShowResearch(false); setShowNews(false); setShowMemory(false); setShowSettings(false);
+    setTeachCanvas(false);
   };
   const navSelect = (id) => {
     const wasOpen = { canvas: showBoard, content: showWorkspace, insights: showResearch, memory: showMemory, tasks: showSchedule, map3d: showMindMap, settings: showSettings }[id];
@@ -875,8 +885,6 @@ export default function Next() {
   const activeNav = showMindMap ? "map3d" : showBoard ? "canvas" : showWorkspace ? "content" : showResearch ? "insights"
     : showMemory ? "memory" : showSchedule ? "tasks" : showSettings ? "settings" : "home";
 
-
-
   return (
     <div style={{
       width: "100vw", height: "100vh", background: T.bg,
@@ -884,41 +892,36 @@ export default function Next() {
       overflow: "hidden", position: "relative",
       "--acc": accent, "--acc-rgb": accRgb,
     }}>
-      {/* ── Global styles ── */}
+      {/* ── Local keyframes ── */}
       <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&family=Caveat:wght@400;700&display=swap');
-        * { box-sizing: border-box; }
-        ::-webkit-scrollbar { width: 3px; height: 3px; }
-        ::-webkit-scrollbar-thumb { background: rgba(140,170,255,0.15); border-radius: 2px; }
-        @keyframes n-pulse  { 0%,100%{opacity:1}  50%{opacity:0.15} }
+        @keyframes n-pulse  { 0%,100%{opacity:1}  50%{opacity:0.2} }
         @keyframes n-wave   { 0%,100%{transform:scaleY(1)} 50%{transform:scaleY(0.2)} }
         @keyframes n-blink  { 0%,100%{opacity:0.9} 50%{opacity:0.1} }
-        @keyframes n-scan   { 0%{transform:translateY(-100%)} 100%{transform:translateY(100vh)} }
         @keyframes n-fadein { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
-        @keyframes n-center-in { from{opacity:0;transform:scale(0.96)} to{opacity:1;transform:scale(1)} }
+        @keyframes n-center-in { from{opacity:0;transform:scale(0.97)} to{opacity:1;transform:scale(1)} }
         @keyframes n-watch-pulse { 0%,100%{opacity:0.55} 50%{opacity:1} }
-        @keyframes n-drift { 0%{transform:translateY(0)} 100%{transform:translateY(-12px)} }
-        input::placeholder { color: rgba(180,195,235,0.3); }
-        button:hover:not(:disabled) { filter: brightness(1.2); }
-        select option { background: #0a0e1c; }
       `}</style>
 
       {/* Watch-mode border + label */}
       {watching && (
-        <div style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 9999, border: `2px solid ${T.cyan}`, boxShadow: `inset 0 0 40px ${rgba(T.cyan, 0.3)}`, animation: "n-watch-pulse 2.4s ease-in-out infinite" }}>
-          <div style={{ position: "absolute", top: 50, left: "50%", transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 8, padding: "5px 14px", borderRadius: 4, background: "rgba(3,3,12,0.85)", border: `1px solid ${T.cyan}`, fontSize: 11, letterSpacing: 2, color: T.cyan, fontFamily: FONT_MONO }}>
-            <span style={{ width: 6, height: 6, borderRadius: "50%", background: T.cyan, animation: "n-pulse 1.4s infinite" }} />WATCHING
+        <div style={{ position: "fixed", inset: 0, pointerEvents: "none", zIndex: 9999, border: `2px solid ${T.cyan}`, boxShadow: `inset 0 0 36px ${rgba(T.cyan, 0.22)}`, animation: "n-watch-pulse 2.4s ease-in-out infinite" }}>
+          <div style={{ position: "absolute", top: 52, left: "50%", transform: "translateX(-50%)", display: "flex", alignItems: "center", gap: 8, padding: "5px 14px", borderRadius: 99, background: T.panelSolid, border: `1px solid ${rgba(T.cyan, 0.55)}`, fontSize: 11.5, fontWeight: 500, color: T.cyan, fontFamily: FONT_UI }}>
+            <span style={{ width: 6, height: 6, borderRadius: "50%", background: T.cyan, animation: "n-pulse 1.4s infinite" }} />Watching screen
           </div>
         </div>
       )}
 
       {/* ── Activation / sleep overlay ── */}
       {!activated && (
-        <div onClick={() => activate(sleeping)} style={{ position:"fixed", inset:0, zIndex:200, cursor:"pointer", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:18, background: sleeping ? "rgba(4,6,15,0.98)" : "rgba(4,6,15,0.96)", transition:"background 0.6s" }}>
-          <div style={{ width:72, height:72, borderRadius:"50%", border:`1px solid rgba(255,255,255,${sleeping?0.08:0.2})`, boxShadow:`0 0 40px ${sleeping?rgba(T.blue,0.06):rgba(T.blue,0.18)}`, display:"flex", alignItems:"center", justifyContent:"center", fontSize:28, color: sleeping ? "rgba(255,255,255,0.2)" : "rgba(255,255,255,0.6)", animation: sleeping ? "n-pulse 3s ease-in-out infinite" : "none" }}>{sleeping ? "◌" : "⬡"}</div>
-          <div style={{ fontSize:15, letterSpacing:"0.3em", color: sleeping ? "rgba(255,255,255,0.35)" : "rgba(255,255,255,0.85)", fontFamily:FONT_HEAD, fontWeight:700 }}>{sleeping ? "NEXT IS SLEEPING" : "NEXT"}</div>
-          <div style={{fontSize:13,color:"rgba(255,255,255,0.4)", fontFamily: FONT_UI}}>{sleeping ? "Tap or clap twice to wake" : "Tap or clap twice to start"}</div>
-          {sleeping && <div style={{display:"flex",gap:5,marginTop:4}}>{[0,1,2].map(i=><div key={i} style={{ width:5,height:5,borderRadius:"50%",background:rgba(T.blue,0.25), animation:`n-pulse 2.5s ${i*0.4}s ease-in-out infinite` }}/>)}</div>}
+        <div onClick={() => activate(sleeping)} role="button" tabIndex={0}
+          onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); activate(sleeping); } }}
+          style={{ position:"fixed", inset:0, zIndex:200, cursor:"pointer", display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:18, background: sleeping ? "rgba(6,9,19,0.97)" : "rgba(6,9,19,0.92)", backdropFilter:"blur(14px)", transition:"background 0.5s" }}>
+          <div style={{ width:76, height:76, borderRadius:"50%", border:`1px solid rgba(255,255,255,${sleeping?0.10:0.18})`, background:`radial-gradient(circle at 40% 35%, ${rgba(T.blue, sleeping?0.06:0.16)}, transparent 70%)`, boxShadow:`0 0 48px ${sleeping?rgba(T.blue,0.06):rgba(T.blue,0.22)}`, display:"flex", alignItems:"center", justifyContent:"center", animation: sleeping ? "n-pulse 3s ease-in-out infinite" : "none" }}>
+            <Icon name="logo" size={28} color={sleeping ? "rgba(235,240,252,0.32)" : T.text} stroke={1.8} />
+          </div>
+          <div style={{ fontSize:16, letterSpacing:"0.26em", color: sleeping ? "rgba(235,240,252,0.45)" : T.text, fontFamily:FONT_HEAD, fontWeight:700 }}>{sleeping ? "NEXT IS SLEEPING" : "NEXT"}</div>
+          <div style={{ fontSize:13.5, color:T.textSub, fontFamily: FONT_UI }}>{sleeping ? "Click or clap twice to wake" : "Click or clap twice to start"}</div>
+          {sleeping && <div style={{display:"flex",gap:6,marginTop:2}}>{[0,1,2].map(i=><div key={i} style={{ width:5,height:5,borderRadius:"50%",background:rgba(T.blue,0.35), animation:`n-pulse 2.5s ${i*0.4}s ease-in-out infinite` }}/>)}</div>}
         </div>
       )}
 
@@ -936,14 +939,14 @@ export default function Next() {
           onToggleMaximize: () => window.nextDesktop.toggleMaximize(),
         } : null} />
 
-      {/* ── STAGE: banner + three columns ── */}
+      {/* ── STAGE: three columns (responsive) ── */}
       <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:NAV, zIndex:5, display:"flex", flexDirection:"column" }}>
         <div style={{ flex:1, minHeight:0, display:"grid", gap:12, padding:"6px 16px 8px",
-          gridTemplateColumns: (showSidebars && !stageActive) ? "minmax(240px, 400px) minmax(300px, 1fr) minmax(260px, 440px)" : "1fr",
-          transition:"grid-template-columns 0.3s" }}>
+          gridTemplateColumns: sidebarsVisible ? "minmax(220px, 340px) minmax(280px, 1fr) minmax(220px, 360px)" : "1fr",
+          transition:"grid-template-columns 0.28s ease" }}>
 
           {/* Left column */}
-          {showSidebars && !stageActive && (
+          {sidebarsVisible && (
             <div style={{ display:"flex", flexDirection:"column", gap:12, minHeight:0, animation:"n-fadein 0.35s ease-out" }}>
               <SnippetCard log={log} accent={accent} onOpen={() => navSelect("content")} />
               <SessionCard log={log} onOpen={() => setFieldMode(true)} />
@@ -951,42 +954,36 @@ export default function Next() {
           )}
 
           {/* Center — the core */}
-          <div style={{ position:"relative", minHeight:0, opacity: stageActive ? 0 : 1, transition:"opacity 0.45s ease", pointerEvents: stageActive ? "none" : "auto" }}>
-            {fieldMode ? (
-              <div style={{ width:"100%", height:"100%" }}><FieldChat log={log} transcript={transcript} response={response} status={status}/></div>
-            ) : (
-              <>
-                <div style={{ position:"absolute", top:"6%", left:0, right:0, textAlign:"center", pointerEvents:"none", zIndex:2 }}>
-                  <div style={{ fontFamily:FONT_UI, fontWeight:500, fontSize:26, letterSpacing:"-0.015em", color:T.text, transition:"opacity .3s", opacity: HEADLINE[status] ? 1 : 0 }}>{HEADLINE[status] || "\u00a0"}</div>
-                  {thought && (status === "PROCESSING" || streaming) && (
-                    <div style={{ margin:"10px auto 0", maxWidth:420, fontSize:12.5, lineHeight:1.5, color:T.textMuted, display:"-webkit-box", WebkitLineClamp:3, WebkitBoxOrient:"vertical", overflow:"hidden" }}>{thought.slice(-300)}</div>
-                  )}
-                </div>
-                <ParticleCore status={status} paused={showMap || showMindMap}/>
-              </>
-            )}
+          <div style={{ position:"relative", minHeight:0, opacity: stageActive ? 0 : 1, transition:"opacity 0.38s ease", pointerEvents: stageActive ? "none" : "auto" }}>
+            <div style={{ position:"absolute", top:"6%", left:0, right:0, textAlign:"center", pointerEvents:"none", zIndex:2 }}>
+              <div style={{ fontFamily:FONT_UI, fontWeight:500, fontSize:"clamp(20px, 2.4vw, 28px)", letterSpacing:"-0.015em", color:T.text, transition:"opacity .3s", opacity: HEADLINE[status] ? 1 : 0 }}>{HEADLINE[status] || "\u00a0"}</div>
+              {thought && (status === "PROCESSING" || streaming) && (
+                <div style={{ margin:"10px auto 0", maxWidth:420, fontSize:12.5, lineHeight:1.5, color:T.textMuted, display:"-webkit-box", WebkitLineClamp:3, WebkitBoxOrient:"vertical", overflow:"hidden" }}>{thought.slice(-300)}</div>
+              )}
+            </div>
+            <ParticleCore status={status} paused={stageActive || !activated}/>
 
             {/* Response */}
-            {!fieldMode && response && (status==="SPEAKING"||status==="STANDBY") && !captions && (
-              <div style={{ position:"absolute", bottom:28, left:"50%", transform:"translateX(-50%)", width:"78%", textAlign:"center", fontSize:13.5, lineHeight:1.6, color: status==="SPEAKING" ? T.text : T.textSub, fontFamily:FONT_UI }}>{response}</div>
+            {response && (status==="SPEAKING"||status==="STANDBY") && !captions && (
+              <div style={{ position:"absolute", bottom:26, left:"50%", transform:"translateX(-50%)", width:"min(82%, 600px)", textAlign:"center", fontSize:14, lineHeight:1.6, color: status==="SPEAKING" ? T.text : T.textSub, fontFamily:FONT_UI }}>{response}</div>
             )}
-            {!fieldMode && transcript && status==="LISTENING" && !captions && (
-              <div style={{ position:"absolute", bottom:28, left:"50%", transform:"translateX(-50%)", width:"70%", textAlign:"center", fontSize:13, color:rgba(T.green,0.85), lineHeight:1.5, fontFamily:FONT_UI }}>{transcript}</div>
+            {transcript && status==="LISTENING" && !captions && (
+              <div style={{ position:"absolute", bottom:30, left:"50%", transform:"translateX(-50%)", width:"min(76%, 560px)", textAlign:"center", fontSize:13.5, color:rgba(T.green,0.92), lineHeight:1.5, fontFamily:FONT_UI }}>{transcript}</div>
             )}
             {captions && (
-              <div style={{ position:"absolute", bottom:0, left:0, right:0, backdropFilter:"blur(12px)", background:"rgba(0,0,0,0.65)", borderTop:`1px solid ${T.borderSub}`, padding:"10px 20px", minHeight:48, display:"flex", alignItems:"center" }}>
-                <span style={{ fontSize:13, lineHeight:1.5, color:T.text, fontFamily:FONT_UI }}>{status==="LISTENING"?(transcript||"…"):(response||"…")}</span>
+              <div style={{ position:"absolute", bottom:0, left:0, right:0, backdropFilter:"blur(12px)", background:"rgba(6,9,19,0.78)", borderTop:`1px solid ${T.borderSub}`, borderRadius:10, padding:"10px 18px", minHeight:46, display:"flex", alignItems:"center" }}>
+                <span style={{ fontSize:13.5, lineHeight:1.5, color:T.text, fontFamily:FONT_UI }}>{status==="LISTENING"?(transcript||"…"):(response||"…")}</span>
               </div>
             )}
-            {!fieldMode && status==="LISTENING" && (
-              <div style={{ position:"absolute", bottom:6, left:"50%", transform:"translateX(-50%)", display:"flex", gap:3, alignItems:"flex-end" }}>
-                {[16,9,24,12,20,7,18,10,22,9,16].map((h,i)=>(<div key={i} style={{ width:3, height:h, background:rgba(T.green,0.6), borderRadius:2, animation:`n-wave 0.65s ease-in-out ${i*0.06}s infinite` }}/>))}
+            {status==="LISTENING" && (
+              <div style={{ position:"absolute", bottom:4, left:"50%", transform:"translateX(-50%)", display:"flex", gap:3, alignItems:"flex-end" }}>
+                {[16,9,24,12,20,7,18,10,22,9,16].map((h,i)=>(<div key={i} style={{ width:3, height:h, background:rgba(T.green,0.7), borderRadius:2, animation:`n-wave 0.65s ease-in-out ${i*0.06}s infinite` }}/>))}
               </div>
             )}
           </div>
 
           {/* Right column */}
-          {showSidebars && !stageActive && (
+          {sidebarsVisible && (
             <div style={{ display:"flex", flexDirection:"column", gap:12, minHeight:0, animation:"n-fadein 0.35s ease-out" }}>
               <TasksCard blocks={schedule.blocks} conflicts={schedule.conflicts} onOpen={() => navSelect("tasks")} onToggle={() => navSelect("tasks")} />
               <ActivityCard toolLog={toolLog} research={research.status} onOpen={() => navSelect("insights")} />
@@ -1005,35 +1002,41 @@ export default function Next() {
       )}
 
       {/* ── Docked orb — assistant anchor while content fills the stage ── */}
-      {activated && contentActive && (
-        <div onClick={closeAll} title="Back to the core" style={{ position:"fixed", right:20, bottom: NAV + 14, width: 52, height: 52, borderRadius:"50%",
-          background:`radial-gradient(circle at 40% 35%, ${rgba(accent,0.16)}, transparent 70%)`, border:`1px solid ${rgba(accent,0.35)}`,
-          boxShadow:`0 0 26px ${rgba(accent,0.22)}, inset 0 0 16px ${rgba(accent,0.08)}`, zIndex:40, cursor:"pointer",
-          display:"flex", alignItems:"center", justifyContent:"center", flexDirection:"column", gap:2, transition:"all 0.3s ease" }}>
-          <Icon name="logo" size={20} color={accent} />
-        </div>
+      {activated && contentActive && !fieldMode && (
+        <button type="button" onClick={closeAll} title="Back to home (Esc)" aria-label="Back to home"
+          style={{ position:"fixed", right:18, bottom: NAV + 14, width: 48, height: 48, borderRadius:"50%",
+          background:`radial-gradient(circle at 40% 35%, ${rgba(accent,0.22)}, ${T.panelSolid} 72%)`, border:`1px solid ${rgba(accent,0.42)}`,
+          boxShadow:`0 0 24px ${rgba(accent,0.22)}`, zIndex:40, cursor:"pointer",
+          display:"flex", alignItems:"center", justifyContent:"center", transition:"all 0.25s ease" }}>
+          <Icon name="logo" size={18} color={accent} stroke={2} />
+        </button>
       )}
 
-      {/* ── Content panels (same pages as before) ── */}
+      {/* ── Content panels ── */}
+      {fieldMode && !showWorkspace && !showTeachBoard && !showMap && !showBoard && !showMindMap && !overlayOpen && (
+        <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:NAV, zIndex:12, padding:"6px 16px 8px" }}>
+          <FieldChat log={log} transcript={transcript} response={response} status={status} accent={accent} onClose={() => setFieldMode(false)} />
+        </div>
+      )}
       {showWorkspace && (
-        <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:NAV, zIndex:15, animation:"n-center-in 0.3s ease-out" }}>
+        <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:NAV, zIndex:15, padding:"6px 16px 8px", animation:"n-center-in 0.25s ease-out" }}>
           <WorkspacePanel rawContent={rawContent} taskName={taskName} streaming={streaming} onClose={resetMode}/>
         </div>
       )}
       {showTeachBoard && !showWorkspace && (
-        <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:NAV, zIndex:15, animation:"n-center-in 0.3s ease-out" }}>
+        <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:NAV, zIndex:15, padding:"6px 16px 8px", animation:"n-center-in 0.25s ease-out" }}>
           <WhiteboardPanel rawContent={rawContent} taskName={taskName} streaming={streaming} onClose={resetMode}
             onSwitchCanvas={() => setTeachCanvas(true)}/>
           {teachCanvas && <InfiniteBoard onClose={() => setTeachCanvas(false)}/>}
         </div>
       )}
       {showMap && (
-        <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:0, zIndex:25, animation:"n-center-in 0.38s ease-out" }}>
-          <MapView query={mapQuery} />
+        <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:0, zIndex:25, animation:"n-center-in 0.3s ease-out" }}>
+          <MapView query={mapQuery} onClose={() => setShowMap(false)} />
         </div>
       )}
       {showBoard && !showTeachBoard && (
-        <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:0, zIndex:75 }}>
+        <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:NAV, zIndex:75 }}>
           <InfiniteBoard onClose={() => setShowBoard(false)}/>
         </div>
       )}
@@ -1045,31 +1048,39 @@ export default function Next() {
         <ResearchMonitor status={research.status} results={research.results} onStart={research.start} onCancel={research.cancel} onClose={() => setShowResearch(false)}/>
       )}
       {showNews && <NewsScroll onClose={() => setShowNews(false)}/>}
-      {showMemory && <MemoryPanel accent={accent} onClose={() => setShowMemory(false)} onSettings={() => navSelect("settings")} />}
+      {showMemory && <MemoryPanel onClose={() => setShowMemory(false)} onSettings={() => navSelect("settings")} />}
       {showSettings && <SettingsPanel accent={accent} onClose={() => setShowSettings(false)} />}
 
       {/* Media popups */}
-      {mediaPopups.length > 0 && <MediaPopup popups={mediaPopups} />}
+      {mediaPopups.length > 0 && (
+        <MediaPopup
+          popups={mediaPopups}
+          bottomOffset={contentActive && !fieldMode ? NAV + 76 : NAV + 14}
+          onDismiss={id => setMediaPopups(prev => prev.filter(p => p.id !== id))}
+        />
+      )}
 
       {/* ── Bottom navigation ── */}
       {activated && !offline && (
         <NavBar accent={accent} status={status} onMic={toggleVoice} onInterrupt={interrupt}
           value={inputVal} onChange={setInputVal} onSubmit={() => sendMessage(inputVal)} busy={busy}
           utilities={[
-            { id:"field",    icon:"field", label:"Field chat",      active: fieldMode,     onClick: () => setFieldMode(f => !f) },
-            { id:"cc",       icon:"cc",    label:"Captions",        active: captions,      onClick: () => setCaptions(c => !c) },
-            { id:"news",     icon:"news",  label:"News",            active: showNews,      onClick: () => setShowNews(n => !n) },
-            { id:"map",      icon:"map",   label:"Map",             active: showMap,       color: T.green, onClick: () => { setShowMap(m => !m); if (!showMap) setMapQuery("London"); } },
-            { id:"focus",    icon:"spark", label:"Focus (hide panels)", active: !showSidebars, onClick: () => setShowSidebars(s => !s) },
+            { id:"field",    icon:"field", label:"Field chat",          active: fieldMode,     onClick: () => setFieldMode(f => !f) },
+            { id:"cc",       icon:"cc",    label:"Captions",            active: captions,      onClick: () => setCaptions(c => !c) },
+            { id:"news",     icon:"news",  label:"News",                active: showNews,      onClick: () => setShowNews(n => !n) },
+            { id:"map",      icon:"map",   label:"Map",                 active: showMap,       color: T.green, onClick: () => setShowMap(m => !m) },
+            ...(winWidth >= 960 ? [{ id:"focus", icon:"spark", label:"Focus (hide panels)", active: !showSidebars, onClick: () => setShowSidebars(s => !s) }] : []),
           ]} />
       )}
 
       {/* ── Offline ── */}
       {offline && (
         <div style={{ position:"fixed", inset:0, zIndex:300, background:T.bg, display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:16 }}>
-          <div style={{ width:52, height:52, borderRadius:"50%", border:`1px solid ${rgba(T.red,0.2)}`, display:"flex", alignItems:"center", justifyContent:"center", fontSize:20, color:rgba(T.red,0.4) }}>◌</div>
-          <div style={{ fontFamily:FONT_HEAD, fontWeight:700, fontSize:14, letterSpacing:"0.3em", color:rgba(T.red,0.7) }}>NEXT IS OFFLINE</div>
-          <div style={{ fontSize:13, color:"rgba(255,255,255,0.45)", fontFamily:FONT_UI }}>Type NEXT in Terminal to start it again.</div>
+          <div style={{ width:58, height:58, borderRadius:"50%", border:`1px solid ${rgba(T.red,0.28)}`, background:rgba(T.red,0.06), display:"flex", alignItems:"center", justifyContent:"center" }}>
+            <Icon name="power" size={22} color={rgba(T.red,0.75)} />
+          </div>
+          <div style={{ fontFamily:FONT_HEAD, fontWeight:700, fontSize:14, letterSpacing:"0.26em", color:rgba(T.red,0.85) }}>NEXT IS OFFLINE</div>
+          <div style={{ fontSize:13.5, color:T.textSub, fontFamily:FONT_UI }}>Type NEXT in Terminal to start it again.</div>
         </div>
       )}
     </div>

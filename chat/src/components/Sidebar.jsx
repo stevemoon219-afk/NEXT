@@ -19,12 +19,14 @@ export default function Sidebar({ open, onClose, sessions, onNewChat, onSelectSe
 
       <aside className={`sidebar ${open ? 'sidebar-open' : ''}`} aria-label="Session history">
         <div className="sidebar-header">
-          <span className="sidebar-brand">◈ NEXT</span>
+          <span className="sidebar-brand">NEXT</span>
           <button
             className="sidebar-close-btn"
             onClick={onClose}
             aria-label="Close sidebar"
-          >✕</button>
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
         </div>
 
         <button

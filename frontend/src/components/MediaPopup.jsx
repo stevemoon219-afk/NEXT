@@ -1,69 +1,36 @@
-import { useEffect, useState } from "react";
+import { T, FONT_UI } from "../theme";
+import { IconButton } from "./shell/ui";
 
-export default function MediaPopup({ popups = [] }) {
+export default function MediaPopup({ popups = [], onDismiss, bottomOffset = 86 }) {
   const visible = popups.slice(0, 3);
+  if (!visible.length) return null;
 
-  if (!visible.length) {
-    return (
-      <div style={{
-        width: "100%", height: "100%",
-        display: "flex", alignItems: "center", justifyContent: "center",
-        flexDirection: "column", gap: 6,
-      }}>
-        <span style={{ fontSize: 9, color: "rgba(14,165,233,0.25)", letterSpacing: "0.15em" }}>
-          MEDIA OFFLINE
-        </span>
-        <span style={{ fontSize: 7, color: "rgba(14,165,233,0.15)", letterSpacing: "0.12em" }}>
-          AWAITING CONTEXT TRIGGER
-        </span>
-      </div>
-    );
-  }
-
-  return (
-    <div style={{ width: "100%", height: "100%", position: "relative", overflow: "hidden" }}>
-      {visible.map((p, i) => (
-        <PopupCard key={p.id} popup={p} index={i} total={visible.length} />
-      ))}
-    </div>
-  );
-}
-
-function PopupCard({ popup, index, total }) {
-  const [show, setShow] = useState(false);
-  useEffect(() => { const t = setTimeout(() => setShow(true), 80); return () => clearTimeout(t); }, []);
-
-  const stackOffset = index * 6;
   return (
     <div style={{
-      position: "absolute", inset: stackOffset,
-      border: "1px solid rgba(14,165,233,0.45)",
-      boxShadow: "0 0 12px rgba(14,165,233,0.15), inset 0 0 20px rgba(14,165,233,0.04)",
-      overflow: "hidden", background: "#030817",
-      opacity: show ? 1 : 0,
-      transform: show ? "scale(1)" : "scale(0.96)",
-      transition: "opacity 0.4s ease, transform 0.4s ease",
-      zIndex: total - index,
+      position: "fixed", right: 16, bottom: bottomOffset, zIndex: 55,
+      display: "flex", flexDirection: "column", gap: 10, width: 240,
+      fontFamily: FONT_UI, pointerEvents: "none",
     }}>
-      {popup.url && (
-        <img
-          src={popup.url}
-          alt={popup.topic || "media"}
-          style={{ width: "100%", height: "100%", objectFit: "cover", opacity: 0.88 }}
-          onError={e => { e.target.style.display = "none"; }}
-        />
-      )}
-      {popup.topic && (
-        <div style={{
-          position: "absolute", bottom: 0, left: 0, right: 0,
-          padding: "4px 8px",
-          background: "linear-gradient(transparent, rgba(3,8,23,0.9))",
-          fontSize: 8, letterSpacing: "0.15em",
-          color: "rgba(56,189,248,0.8)",
+      {visible.map(p => (
+        <div key={p.id} style={{
+          position: "relative", borderRadius: T.radius, overflow: "hidden",
+          background: T.panelSolid, border: `1px solid ${T.border}`,
+          boxShadow: "0 14px 40px rgba(0,0,0,0.45)", pointerEvents: "auto",
+          animation: "n-fadein 0.25s ease-out",
         }}>
-          ◈ {popup.topic.toUpperCase()}
+          {p.url && (
+            <img src={p.url} alt={p.topic || "Media"}
+              style={{ width: "100%", height: 150, objectFit: "cover", display: "block" }}
+              onError={e => { e.currentTarget.style.display = "none"; }} />
+          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "7px 8px 7px 12px" }}>
+            <span style={{ flex: 1, fontSize: 12, color: T.textSub, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {p.topic || "Image"}
+            </span>
+            {onDismiss && <IconButton icon="close" title="Dismiss" size={12} onClick={() => onDismiss(p.id)} style={{ width: 24, height: 24 }} />}
+          </div>
         </div>
-      )}
+      ))}
     </div>
   );
 }

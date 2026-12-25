@@ -75,22 +75,24 @@ export async function streamChat(message, onChunk, onDone, intent = 'normal', sc
 
   while (true) {
     const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    const lines = buf.split('\n');
-    buf = lines.pop() ?? '';
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      let ev;
-      try { ev = JSON.parse(line.slice(6)); } catch { continue; } // malformed chunk — skip
-      if (ev.type === 'text')  onChunk(ev.text);
-      if (ev.type === 'tool')  onTool?.(ev);
-      if (ev.type === 'thinking') onThinking?.(ev.text);
-      if (ev.type === 'done')  { onDone(ev); return; }
-      if (ev.type === 'error') throw new Error(ev.error || 'stream error');
+    if (value) {
+      buf += dec.decode(value, { stream: !done });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        let ev;
+        try { ev = JSON.parse(line.slice(6)); } catch { continue; } // malformed chunk — skip
+        if (ev.type === 'text')  onChunk(ev.text);
+        if (ev.type === 'tool')  onTool?.(ev);
+        if (ev.type === 'thinking') onThinking?.(ev.text);
+        if (ev.type === 'done')  { onDone(ev); return; }
+        if (ev.type === 'error') throw new Error(ev.error || 'stream error');
+      }
     }
+    if (done) break;
   }
-  onDone();
+  onDone?.();
 }
 
 // ── STT ───────────────────────────────────────────────────────────────────────

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-export default function RadarSweep({ blips = [] }) {
+export default function RadarSweep() {
   const ref = useRef(null);
 
   useEffect(() => {
@@ -50,11 +50,6 @@ export default function RadarSweep({ blips = [] }) {
       [[cx, cy - R, cx, cy + R], [cx - R, cy, cx + R, cy]].forEach(([x1, y1, x2, y2]) => {
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
       });
-
-      // Sweep trail gradient
-      const sweep = ctx.createConicalGradient
-        ? null // not standard, use manual arc fill
-        : null;
 
       // Draw sweep using arc segments
       const TRAIL = Math.PI * 0.55;

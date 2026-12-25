@@ -52,7 +52,7 @@ export default function InputBar({ onSend, disabled }) {
   };
 
   const handleKeyDown = e => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       doSend();
     }
@@ -124,18 +124,22 @@ export default function InputBar({ onSend, disabled }) {
     if (e.dataTransfer.files?.length) handleFiles(e.dataTransfer.files);
   };
 
-  // Remove one attachment by id
+  // Remove one attachment by id and free its preview URL
   const removeAttachment = useCallback(id => {
-    setAttachments(prev => prev.filter(a => a.id !== id));
+    setAttachments(prev => {
+      const removed = prev.find(a => a.id === id);
+      if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+      return prev.filter(a => a.id !== id);
+    });
   }, []);
 
-  // Mic — hold-to-record on mouse, tap-to-toggle on touch
+  // Mic — hold-to-record on mouse, tap-to-toggle on touch or keyboard
   const micHoldRef         = useRef(false);
-  const lastPointerTypeRef = useRef('mouse');
+  const lastPointerTypeRef = useRef('keyboard');
 
   const onMicPointerDown = e => {
     lastPointerTypeRef.current = e.pointerType;
-    if (e.pointerType === 'touch') return; // touch handled in onClick
+    if (e.pointerType === 'touch') return;
     e.preventDefault();
     micHoldRef.current = true;
     if (!isRecording) startRecording();
@@ -147,7 +151,10 @@ export default function InputBar({ onSend, disabled }) {
     if (isRecording) stopRecording();
   };
   const onMicClick = () => {
-    if (lastPointerTypeRef.current !== 'touch') return; // mouse already handled
+    if (lastPointerTypeRef.current === 'mouse') {
+      lastPointerTypeRef.current = 'keyboard';
+      return; // mouse hold already handled
+    }
     isRecording ? stopRecording() : startRecording();
   };
 
@@ -167,15 +174,15 @@ export default function InputBar({ onSend, disabled }) {
                 <img src={att.previewUrl} alt={att.filename} className="attach-thumb" />
               ) : (
                 <div className="attach-file-chip small">
-                  <span>📎</span>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
                   <span className="attach-fname">{att.filename}</span>
                 </div>
               )}
 
               <div className="attach-meta">
-                {att.uploading && <span className="attach-status">Analyzing…</span>}
+                {att.uploading && <span className="attach-status">Saving…</span>}
                 {!att.uploading && att.notePath && (
-                  <span className="attach-status saved">◈ saved</span>
+                  <span className="attach-status saved">Saved</span>
                 )}
                 {!att.uploading && att.error && (
                   <span className="attach-status error">Failed</span>
@@ -255,12 +262,15 @@ export default function InputBar({ onSend, disabled }) {
           aria-label={isRecording ? 'Stop recording' : 'Start recording'}
           title="Hold to speak"
         >
-          {isTranscribing
-            ? <span className="bar-btn-icon mic-spin">…</span>
-            : isRecording
-              ? <span className="bar-btn-icon mic-dot">●</span>
-              : <span className="bar-btn-icon">🎤</span>
-          }
+          {isTranscribing ? (
+            <span className="bar-btn-icon mic-spin">…</span>
+          ) : isRecording ? (
+            <span className="bar-btn-icon mic-dot">●</span>
+          ) : (
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" />
+            </svg>
+          )}
         </button>
 
         {/* Send */}
@@ -271,7 +281,9 @@ export default function InputBar({ onSend, disabled }) {
           aria-label="Send message"
           title="Send (Enter)"
         >
-          <span className="bar-btn-icon">↑</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 19V5M5 12l7-7 7 7" />
+          </svg>
         </button>
       </div>
     </div>

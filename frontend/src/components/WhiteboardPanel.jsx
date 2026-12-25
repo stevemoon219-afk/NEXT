@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import Prism from "prismjs";
+import { T, FONT_UI, FONT_MONO, rgba } from "../theme";
+import { Button, IconButton } from "./shell/ui";
 import "prismjs/components/prism-javascript";
 import "prismjs/components/prism-markup";
 import "prismjs/components/prism-css";
@@ -91,21 +93,21 @@ function parseBoardContent(text, displayType = "auto") {
   return segments;
 }
 
-function renderInlineRich(text) {
+function renderInlineRich(text, dark) {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\$[^$\n]+\$)/g);
   return parts.map((p, i) => {
     if (p.startsWith("**") && p.endsWith("**")) {
-      return <span key={i} style={{ color: "#fbbf24", fontWeight: 700 }}>{p.slice(2, -2)}</span>;
+      return <strong key={i} style={{ color: dark ? T.text : "#0f172a", fontWeight: 600 }}>{p.slice(2, -2)}</strong>;
     }
     if (p.startsWith("`") && p.endsWith("`")) {
       return (
         <code key={i} style={{
-          fontFamily: "'Share Tech Mono', 'JetBrains Mono', monospace",
-          fontSize: "0.85em",
-          padding: "1px 6px",
-          borderRadius: 4,
-          background: "rgba(56,189,248,0.12)",
-          color: "#7dd3fc",
+          fontFamily: FONT_MONO,
+          fontSize: "0.86em",
+          padding: "2px 6px",
+          borderRadius: 5,
+          background: dark ? "rgba(255,255,255,0.08)" : "rgba(15,23,42,0.08)",
+          color: dark ? "#93c5fd" : "#1d4ed8",
         }}>{p.slice(1, -1)}</code>
       );
     }
@@ -114,8 +116,8 @@ function renderInlineRich(text) {
         <span key={i} style={{
           fontFamily: "'Georgia', 'Times New Roman', serif",
           fontStyle: "italic",
-          color: "#a5f3fc",
-          padding: "0 3px",
+          color: dark ? "#c4b5fd" : "#4338ca",
+          padding: "0 2px",
         }}>{formatMathText(p.slice(1, -1))}</span>
       );
     }
@@ -133,13 +135,18 @@ export default function WhiteboardPanel({
   standalone = false,
 }) {
   const [dark, setDark] = useState(true);
-  const [displayed, setDisplayed] = useState("");
   const [charIndex, setCharIndex] = useState(0);
+  const [copiedIdx, setCopiedIdx] = useState(-1);
+  const [prevRaw, setPrevRaw] = useState(rawContent);
   const intervalRef = useRef(null);
   const containerRef = useRef(null);
-  const canvasRef = useRef(null);
-  const animFrameRef = useRef(null);
-  const prevContentRef = useRef("");
+
+  // Reset typewriter when content is replaced (not a streaming continuation).
+  if (rawContent !== prevRaw) {
+    const isContinuation = !!rawContent && !!prevRaw && rawContent.startsWith(prevRaw);
+    setPrevRaw(rawContent);
+    if (!rawContent || !isContinuation) setCharIndex(0);
+  }
 
   // Sync to pop-out via BroadcastChannel
   useEffect(() => {
@@ -149,46 +156,32 @@ export default function WhiteboardPanel({
         ch.postMessage({ rawContent, taskName, displayType });
         localStorage.setItem("next-board", JSON.stringify({ rawContent, taskName, displayType }));
         ch.close();
-      } catch {}
+      } catch { /* channel unavailable */ }
     }
   }, [rawContent, taskName, displayType, standalone]);
 
-  // Typewriter effect — handles both appended stream chunks and new/reset content
+  // Typewriter advance
   useEffect(() => {
     if (!rawContent) {
       clearInterval(intervalRef.current);
-      prevContentRef.current = "";
-      setCharIndex(0);
-      setDisplayed("");
       return;
     }
-
-    const isContinuation = rawContent.startsWith(prevContentRef.current);
-    if (!isContinuation) {
-      setCharIndex(0);
-      setDisplayed("");
-    }
-
-    if (rawContent !== prevContentRef.current) {
-      prevContentRef.current = rawContent;
-      clearInterval(intervalRef.current);
-      intervalRef.current = setInterval(() => {
-        setCharIndex(prev => {
-          const next = prev + 3;
-          if (next >= rawContent.length) {
-            clearInterval(intervalRef.current);
-            return rawContent.length;
-          }
-          return next;
-        });
-      }, 12);
-    }
+    clearInterval(intervalRef.current);
+    intervalRef.current = setInterval(() => {
+      setCharIndex(prev => {
+        if (prev >= rawContent.length) {
+          clearInterval(intervalRef.current);
+          return rawContent.length;
+        }
+        const next = Math.min(rawContent.length, prev + 4);
+        if (next >= rawContent.length) clearInterval(intervalRef.current);
+        return next;
+      });
+    }, 12);
     return () => clearInterval(intervalRef.current);
   }, [rawContent]);
 
-  useEffect(() => {
-    setDisplayed(rawContent?.slice(0, charIndex) ?? "");
-  }, [charIndex, rawContent]);
+  const displayed = rawContent ? rawContent.slice(0, charIndex) : "";
 
   // Scroll to bottom as text grows
   useEffect(() => {
@@ -197,48 +190,17 @@ export default function WhiteboardPanel({
     }
   }, [displayed]);
 
-  // Animated cursor dot on canvas
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    let t = 0;
-
-    const draw = () => {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      const pulse = 0.5 + 0.5 * Math.sin(t * 0.1);
-      const r = 4 + pulse * 2;
-      ctx.beginPath();
-      ctx.arc(canvas.width / 2, canvas.height / 2, r, 0, Math.PI * 2);
-      ctx.fillStyle = dark ? `rgba(14,165,233,${0.6 + pulse * 0.4})` : `rgba(37,99,235,${0.6 + pulse * 0.4})`;
-      ctx.shadowColor = dark ? "#0ea5e9" : "#2563eb";
-      ctx.shadowBlur = 8 + pulse * 6;
-      ctx.fill();
-      t++;
-      animFrameRef.current = requestAnimationFrame(draw);
-    };
-    animFrameRef.current = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(animFrameRef.current);
-  }, [dark]);
-
   const handleReplay = useCallback(() => {
-    prevContentRef.current = "";
+    if (!rawContent) return;
     setCharIndex(0);
-    setDisplayed("");
-    setTimeout(() => {
-      prevContentRef.current = rawContent || "";
-      clearInterval(intervalRef.current);
-      intervalRef.current = setInterval(() => {
-        setCharIndex(prev => {
-          const next = prev + 3;
-          if (next >= (rawContent?.length ?? 0)) {
-            clearInterval(intervalRef.current);
-            return rawContent?.length ?? 0;
-          }
-          return next;
-        });
-      }, 12);
-    }, 100);
+    clearInterval(intervalRef.current);
+    intervalRef.current = setInterval(() => {
+      setCharIndex(prev => {
+        const next = Math.min(rawContent.length, prev + 4);
+        if (next >= rawContent.length) clearInterval(intervalRef.current);
+        return next;
+      });
+    }, 12);
   }, [rawContent]);
 
   const handleSave = useCallback(() => {
@@ -251,196 +213,155 @@ export default function WhiteboardPanel({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [rawContent]);
 
-  const bg = dark ? "#050d1a" : "#f8fafc";
-  const textColor = dark ? "rgba(220,240,255,0.92)" : "#1e293b";
-  const stepBadgeBg = dark ? "rgba(14,165,233,0.15)" : "rgba(37,99,235,0.1)";
-  const stepBadgeColor = dark ? "#38bdf8" : "#2563eb";
-  const borderColor = dark ? "rgba(14,165,233,0.15)" : "rgba(37,99,235,0.15)";
-  const mutedColor = dark ? "rgba(14,165,233,0.35)" : "rgba(37,99,235,0.4)";
-  const toolbarBg = dark ? "rgba(14,165,233,0.04)" : "rgba(37,99,235,0.04)";
+  const bg = dark ? "#0a0d1a" : "#f8fafc";
+  const textColor = dark ? T.text : "#1e293b";
+  const subColor = dark ? T.textSub : "#475569";
+  const mutedColor = dark ? T.textMuted : "#64748b";
+  const borderColor = dark ? T.borderSub : "rgba(15,23,42,0.1)";
+  const accent = dark ? T.blue : "#2563eb";
+  const toolStyle = dark
+    ? { padding: "5px 10px", fontSize: 12 }
+    : { padding: "5px 10px", fontSize: 12, background: "rgba(15,23,42,0.06)", color: "#1e293b" };
 
   const segments = parseBoardContent(displayed, displayType);
-  const isTyping = streaming || charIndex < (rawContent?.length ?? 0);
+  const isTyping = streaming || (rawContent && charIndex < rawContent.length);
 
   return (
     <div style={{
       display: "flex", flexDirection: "column", height: "100%",
-      background: bg,
-      border: standalone ? "none" : `1px solid ${borderColor}`,
-      fontFamily: "'Caveat', 'Share Tech Mono', cursive",
-      transition: "background 0.3s",
+      background: bg, fontFamily: FONT_UI,
+      border: standalone ? "none" : `1px solid ${T.border}`,
+      borderRadius: standalone ? 0 : T.radius, overflow: "hidden",
+      transition: "background 0.25s",
     }}>
       {/* Header */}
       <div style={{
         flexShrink: 0, borderBottom: `1px solid ${borderColor}`,
-        background: toolbarBg, padding: "6px 12px",
-        display: "flex", alignItems: "center", justifyContent: "space-between",
+        padding: "10px 10px 10px 16px",
+        display: "flex", alignItems: "center", gap: 10,
       }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <span style={{ fontSize: 7, letterSpacing: "0.25em", color: mutedColor, fontFamily: "monospace" }}>◈ NEXT BOARD</span>
-          {taskName && (
-            <span style={{ fontSize: 11, color: stepBadgeColor, letterSpacing: "0.05em" }}>{taskName}</span>
-          )}
-        </div>
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-          {onSwitchCanvas && (
-            <button onClick={onSwitchCanvas} style={toolBtn(dark)}>DRAW CANVAS</button>
-          )}
-          <button onClick={() => setDark(d => !d)} style={toolBtn(dark)}>{dark ? "LIGHT" : "DARK"}</button>
-          <button onClick={handleReplay} style={toolBtn(dark)}>REPLAY</button>
-          <button onClick={handleSave} style={toolBtn(dark)}>SAVE</button>
+        <span style={{ fontSize: 13, fontWeight: 500, color: textColor, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "40%" }}>
+          {taskName || "Whiteboard"}
+        </span>
+        <div style={{ flex: 1 }} />
+        <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+          {onSwitchCanvas && <Button onClick={onSwitchCanvas} style={toolStyle}>Draw</Button>}
+          <Button onClick={() => setDark(d => !d)} style={toolStyle}>{dark ? "Light" : "Dark"}</Button>
+          <Button onClick={handleReplay} disabled={!rawContent} style={toolStyle}>Replay</Button>
+          <Button onClick={handleSave} disabled={!rawContent} style={toolStyle}>Save</Button>
           {!standalone && (
             <>
-              <button onClick={() => window.open(`${import.meta.env.BASE_URL}board`, "_blank")} style={toolBtn(dark)}>POP OUT</button>
-              <button onClick={onClose} style={{
-                width: 18, height: 18, borderRadius: "50%",
-                background: "rgba(239,68,68,0.08)", border: "1px solid rgba(239,68,68,0.3)",
-                color: "rgba(239,68,68,0.6)", cursor: "pointer", fontSize: 9,
-                display: "flex", alignItems: "center", justifyContent: "center",
-              }}>✕</button>
+              <Button onClick={() => window.open(`${import.meta.env.BASE_URL}board`, "_blank")} style={toolStyle}>Pop out</Button>
+              <IconButton icon="close" title="Close" onClick={onClose}
+                style={dark ? undefined : { color: "#475569" }} />
             </>
           )}
         </div>
       </div>
 
       {/* Board content */}
-      <div ref={containerRef} style={{
-        flex: 1, overflowY: "auto", padding: "20px 28px",
-        scrollbarWidth: "thin",
-        scrollbarColor: dark ? "rgba(14,165,233,0.2) transparent" : "rgba(37,99,235,0.2) transparent",
-      }}>
-        {segments.length === 0 && !streaming && (
-          <div style={{ color: mutedColor, fontSize: 13, letterSpacing: "0.1em", fontFamily: "monospace", paddingTop: 20 }}>
-            AWAITING WHITEBOARD SESSION…
-          </div>
-        )}
-
-        {segments.map((seg, i) => {
-          if (seg.type === "math") {
-            return (
-              <div key={i} style={{
-                margin: "12px 0 16px",
-                padding: "14px 20px",
-                borderRadius: 8,
-                background: dark ? "rgba(14,165,233,0.08)" : "rgba(37,99,235,0.06)",
-                border: `1px solid ${borderColor}`,
-                fontFamily: "'Georgia', 'Times New Roman', serif",
-                fontSize: 22,
-                lineHeight: 1.5,
-                color: dark ? "#e0f2fe" : "#0f172a",
-                textAlign: "center",
-                letterSpacing: "0.02em",
-              }}>{seg.text}</div>
-            );
-          }
-          if (seg.type === "code") {
-            const grammar = Prism.languages[seg.lang] || Prism.languages.markup;
-            const html = grammar ? Prism.highlight(seg.code, grammar, seg.lang) : seg.code;
-            return (
-              <div key={i} style={{
-                margin: "10px 0 16px",
-                borderRadius: 6,
-                background: dark ? "rgba(0,0,0,0.45)" : "#0f172a",
-                border: `1px solid ${borderColor}`,
-                overflow: "hidden",
-              }}>
-                <div style={{
-                  display: "flex", justifyContent: "space-between", alignItems: "center",
-                  padding: "4px 12px", borderBottom: `1px solid ${borderColor}`,
-                  background: "rgba(14,165,233,0.05)",
-                }}>
-                  <span style={{ fontSize: 9, letterSpacing: "0.18em", color: stepBadgeColor, fontFamily: "monospace" }}>
-                    {seg.lang.toUpperCase()}
-                  </span>
-                  <button
-                    onClick={() => navigator.clipboard?.writeText(seg.code)}
-                    style={toolBtn(true)}
-                  >COPY</button>
-                </div>
-                <pre style={{
-                  margin: 0, padding: "12px 14px", overflowX: "auto",
-                  fontFamily: "'Share Tech Mono', 'JetBrains Mono', monospace",
-                  fontSize: 13, lineHeight: 1.55, color: "#e2e8f0",
-                }}>
-                  <code dangerouslySetInnerHTML={{ __html: html }} />
-                </pre>
-              </div>
-            );
-          }
-          if (seg.type === "step") {
-            return (
-              <div key={i} style={{ display: "flex", gap: 14, marginBottom: 18, alignItems: "flex-start" }}>
-                <div style={{
-                  flexShrink: 0, width: 28, height: 28, borderRadius: "50%",
-                  background: stepBadgeBg, border: `1px solid ${stepBadgeColor}`,
-                  color: stepBadgeColor, display: "flex", alignItems: "center", justifyContent: "center",
-                  fontSize: 15, fontWeight: 700, lineHeight: 1,
-                }}>{seg.num}</div>
-                <div style={{ fontSize: 22, lineHeight: 1.5, color: textColor, paddingTop: 2 }}>
-                  {renderInlineRich(seg.text)}
-                </div>
-              </div>
-            );
-          }
-          if (seg.type === "heading") {
-            return (
-              <div key={i} style={{
-                fontSize: 26, fontWeight: 700, color: stepBadgeColor,
-                marginBottom: 14, marginTop: i > 0 ? 10 : 0,
-                borderBottom: `1px solid ${borderColor}`, paddingBottom: 6,
-              }}>{seg.text}</div>
-            );
-          }
-          return (
-            <div key={i} style={{ fontSize: 20, lineHeight: 1.6, color: textColor, marginBottom: 10 }}>
-              {renderInlineRich(seg.text)}
+      <div ref={containerRef} style={{ flex: 1, overflowY: "auto", padding: "24px 28px" }}>
+        <div style={{ maxWidth: 820, margin: "0 auto" }}>
+          {segments.length === 0 && !streaming && (
+            <div style={{ color: mutedColor, fontSize: 13.5, paddingTop: 12 }}>
+              Ask NEXT to explain or walk through a topic, and the lesson appears here.
             </div>
-          );
-        })}
+          )}
 
-        {/* Cursor dot */}
-        {isTyping && (
-          <span style={{ display: "inline-block", verticalAlign: "middle", marginLeft: 4 }}>
-            <canvas ref={canvasRef} width={16} height={16} style={{ display: "block" }} />
-          </span>
-        )}
+          {segments.map((seg, i) => {
+            if (seg.type === "math") {
+              return (
+                <div key={i} style={{
+                  margin: "14px 0 18px", padding: "14px 20px", borderRadius: 12,
+                  background: dark ? "rgba(79,140,255,0.08)" : "rgba(37,99,235,0.06)",
+                  border: `1px solid ${borderColor}`,
+                  fontFamily: "'Georgia', 'Times New Roman', serif",
+                  fontSize: 20, lineHeight: 1.5, color: textColor, textAlign: "center",
+                }}>{seg.text}</div>
+              );
+            }
+            if (seg.type === "code") {
+              const grammar = Prism.languages[seg.lang] || Prism.languages.markup;
+              const html = grammar ? Prism.highlight(seg.code, grammar, seg.lang) : seg.code;
+              return (
+                <div key={i} style={{
+                  margin: "14px 0 18px", borderRadius: 12,
+                  background: dark ? "rgba(255,255,255,0.03)" : "#0f172a",
+                  border: `1px solid ${borderColor}`, overflow: "hidden",
+                }}>
+                  <div style={{
+                    display: "flex", justifyContent: "space-between", alignItems: "center",
+                    padding: "6px 8px 6px 14px", borderBottom: "1px solid rgba(255,255,255,0.08)",
+                  }}>
+                    <span style={{ fontSize: 11.5, color: "rgba(202,213,242,0.7)", fontFamily: FONT_UI }}>{seg.lang}</span>
+                    <Button onClick={() => { navigator.clipboard?.writeText(seg.code); setCopiedIdx(i); setTimeout(() => setCopiedIdx(c => (c === i ? -1 : c)), 1500); }}
+                      style={{ padding: "4px 10px", fontSize: 11.5, background: "rgba(255,255,255,0.08)", color: "#ebf0fc" }}>
+                      {copiedIdx === i ? "Copied" : "Copy"}
+                    </Button>
+                  </div>
+                  <pre style={{
+                    margin: 0, padding: "12px 14px", overflowX: "auto",
+                    fontFamily: FONT_MONO, fontSize: 12.5, lineHeight: 1.6, color: "#e2e8f0",
+                  }}>
+                    <code dangerouslySetInnerHTML={{ __html: html }} />
+                  </pre>
+                </div>
+              );
+            }
+            if (seg.type === "step") {
+              return (
+                <div key={i} style={{ display: "flex", gap: 14, marginBottom: 16, alignItems: "flex-start" }}>
+                  <div style={{
+                    flexShrink: 0, width: 26, height: 26, borderRadius: "50%", marginTop: 1,
+                    background: rgba(accent, 0.16), color: accent,
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    fontSize: 12.5, fontWeight: 600, fontVariantNumeric: "tabular-nums",
+                  }}>{seg.num}</div>
+                  <div style={{ fontSize: 15.5, lineHeight: 1.65, color: textColor }}>
+                    {renderInlineRich(seg.text, dark)}
+                  </div>
+                </div>
+              );
+            }
+            if (seg.type === "heading") {
+              return (
+                <h3 key={i} style={{
+                  fontSize: 18, fontWeight: 600, color: textColor,
+                  margin: `${i > 0 ? 22 : 0}px 0 10px`,
+                  borderBottom: `1px solid ${borderColor}`, paddingBottom: 8,
+                }}>{seg.text}</h3>
+              );
+            }
+            return (
+              <p key={i} style={{ fontSize: 15, lineHeight: 1.7, color: subColor, margin: "0 0 10px" }}>
+                {renderInlineRich(seg.text, dark)}
+              </p>
+            );
+          })}
 
-        {/* Streaming dots */}
-        {streaming && (
-          <div style={{ display: "flex", gap: 5, marginTop: 10, paddingLeft: 2 }}>
-            {[0,1,2].map(i => (
-              <div key={i} style={{
-                width: 7, height: 7, borderRadius: "50%",
-                background: stepBadgeColor,
-                animation: `n-pulse 1s ${i * 0.2}s infinite`,
-                opacity: 0.7,
-              }} />
-            ))}
-          </div>
-        )}
+          {streaming && (
+            <div style={{ display: "flex", gap: 5, marginTop: 12 }}>
+              {[0, 1, 2].map(i => (
+                <div key={i} style={{
+                  width: 6, height: 6, borderRadius: "50%", background: accent,
+                  animation: `n-pulse 1s ${i * 0.2}s infinite`, opacity: 0.75,
+                }} />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Bottom progress bar */}
-      <div style={{ height: 2, background: dark ? "rgba(14,165,233,0.08)" : "rgba(37,99,235,0.08)", flexShrink: 0 }}>
+      <div style={{ height: 2, background: dark ? "rgba(255,255,255,0.04)" : "rgba(15,23,42,0.06)", flexShrink: 0 }}>
         {isTyping && (
           <div style={{
-            height: "100%",
-            background: stepBadgeColor,
+            height: "100%", background: accent,
             width: rawContent ? `${Math.round((charIndex / rawContent.length) * 100)}%` : "0%",
             transition: "width 0.1s",
-            boxShadow: `0 0 6px ${stepBadgeColor}`,
           }} />
         )}
       </div>
     </div>
   );
-}
-
-function toolBtn(dark) {
-  return {
-    fontSize: 7, letterSpacing: "0.15em", background: "none", cursor: "pointer",
-    border: `1px solid ${dark ? "rgba(14,165,233,0.2)" : "rgba(37,99,235,0.2)"}`,
-    color: dark ? "rgba(14,165,233,0.5)" : "rgba(37,99,235,0.5)",
-    padding: "3px 8px", borderRadius: 2, fontFamily: "monospace",
-  };
 }

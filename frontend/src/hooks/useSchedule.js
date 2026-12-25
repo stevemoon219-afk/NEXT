@@ -9,13 +9,17 @@ export function useSchedule() {
   const refresh = useCallback(async () => {
     try {
       const r = await fetch(`${API}/schedule`);
+      if (!r.ok) return;
       const d = await r.json();
       setBlocks(d.blocks || []);
       setConflicts(d.conflicts || []);
-    } catch {}
+    } catch { /* backend offline */ }
   }, []);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    const t = setTimeout(refresh, 0);
+    return () => clearTimeout(t);
+  }, [refresh]);
 
   const addBlock = useCallback(async (label, start, end, category = "task") => {
     setLoading(true);

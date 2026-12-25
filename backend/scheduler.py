@@ -58,19 +58,29 @@ def save(blocks: list, day: str = None) -> None:
 
 def conflicts(blocks: list) -> list[str]:
     out = []
-    srt = sorted(blocks, key=lambda b: b.get("start", ""))
-    for i in range(len(srt) - 1):
-        a, b = srt[i], srt[i + 1]
-        if a.get("end", "") > b.get("start", ""):
-            out.append(f"'{a['label']}' ends {a['end']} but '{b['label']}' starts {b['start']}")
+    srt = sorted(blocks, key=lambda b: (b.get("start", ""), b.get("end", "")))
+    active: list[dict] = []
+    for b in srt:
+        b_start = b.get("start", "")
+        active = [a for a in active if a.get("end", "") > b_start]
+        for a in active:
+            out.append(f"'{a['label']}' ends {a['end']} but '{b['label']}' starts {b_start}")
+        active.append(b)
     return out
 
 
 def add_block(label: str, start: str, end: str,
               category: str = "task", day: str = None) -> dict:
     blocks = load(day)
+    base_id = f"{start}-{label[:12].replace(' ', '_')}"
+    existing = {b.get("id") for b in blocks}
+    bid = base_id
+    n = 2
+    while bid in existing:
+        bid = f"{base_id}-{n}"
+        n += 1
     block = {
-        "id":       f"{start}-{label[:12].replace(' ', '_')}",
+        "id":       bid,
         "label":    label,
         "start":    start,
         "end":      end,
