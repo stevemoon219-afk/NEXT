@@ -31,14 +31,14 @@ Changed: `backend/agent.py`, `backend/computer.py`, `backend/main.py`, `backend/
 
 ## Tests failed or not run
 
-None failed. These need Steve's hands or permissions this session didn't have:
+None failed. Phase 0 was installed on December 25, 2026, and Steve then tried it on his Mac. He reports that approving, declining, the emergency stop and typing in Notes during a bubble all work.
 
-- Pressing the real hotkey. The handler was called directly.
-- Clicking a bubble with the real mouse. Clicks were sent to the page by the test.
-- **Reading the control under the pointer in real apps.** The test process had no Accessibility permission, so only the rules around it were tested, with made-up controls.
-- **Focus**: typing 200 characters in Notes while bubbles appear. The window reports that it can't take focus.
-- A second display, a full-screen app, and a real phone over Tailscale.
-- A conversation with the real model using the new prompts.
+Still not run:
+
+- A real phone over Tailscale.
+- A second display and a full-screen app.
+
+Steve also found that Always Listening stopped hearing him. That was an older problem in the island, not part of Phase 0: it never reopened a lost microphone, and it ignored speech without "Next" silently. Fixed in `chat/src/notch/engine.js` and `audio.js`, with tests.
 
 ## Decisions made
 

@@ -7,10 +7,11 @@ import {
   transition, parseConfirm, yesNo, spokenText, refersToScreen, wakeRequest, isEcho, cardMs, unheard, stillHere,
 } from './logic.js';
 
+const NAME_HINT = 'I heard you. Start with “Next” so I know it’s for me.';
 const OFFLINE = "NEXT's backend isn't running.";
 
 export function createEngine({ bridge, api, audio, timing = {} }) {
-  const { guardMs = 600, ownerWaitMs = 1000, retryMs = 3000, followMs = 20000 } = timing;
+  const { guardMs = 600, ownerWaitMs = 1000, retryMs = 3000, followMs = 20000, hintMs = 120000, reopenMs = 300 } = timing;
 
   let snap = {
     state: 'idle', expanded: false, stealth: false, handsFree: false, owner: 'notch',
@@ -24,6 +25,8 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
   let handsRun = null;                    // ... of the hands-free loop
   let cardTimer, beatTimer, historyTimer, keepCard = false;
   let lastSaid = '', quietAt = 0;
+  let handsTimer, handsFails = 0;         // reopening the mic after it was lost
+  let hintUntil = 0;                      // always listening: until then, say once why speech was ignored
   let followUntil = 0;                    // always listening: until then, no need to say "Next" again
 
   // ── Small pieces ─────────────────────────────────────────────────────────
@@ -154,7 +157,8 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
     beat('success');
     await say(spokenText(shown), signal);
     if (signal.aborted) return;
-    if (byVoice) followUntil = Date.now() + followMs;
+    if (byVoice || snap.handsFree) followUntil = Date.now() + followMs;
+    hintUntil = Date.now() + hintMs;
     if (question && byVoice && !snap.stealth) listen(); else scheduleClear(shown);
   }
 
@@ -197,6 +201,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
   // ── Always listening (hands-free): transcribed locally; anything not addressed to NEXT is
   //    forgotten. Right after an answer, whatever is said next counts as addressed to it. ──
   function syncHandsFree() {
+    clearTimeout(handsTimer);
     if (!snap.handsFree || !micFree() || snap.state !== 'idle') { handsRun?.abort(); handsRun = null; return; }
     if (handsRun) return;
     const { signal } = handsRun = new AbortController();
@@ -208,8 +213,12 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
           const follow = Date.now() < followUntil;
           const text = await api.transcribe(blob, signal).catch(() => '');
           if (signal.aborted) return;
+          handsFails = 0;
           const request = text && !isEcho(text, lastSaid) ? wakeRequest(text) ?? (follow ? text : null) : null;
-          if (request === null) continue;
+          if (request === null) {
+            if (text && !isEcho(text, lastSaid) && Date.now() < hintUntil) { hintUntil = 0; note(NAME_HINT); }
+            continue;
+          }
           if (!request) { listen(); return; }
           const mine = begin();
           go('submit');                                  // also ends this loop; it restarts when idle
@@ -217,8 +226,13 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
           return;
         }
       } catch (e) {
-        if (!signal.aborted) { const m = friendly(e); set({ notice: m }); beat('error'); scheduleClear(m); }
+        if (signal.aborted) return;
+        if (!handsFails++) { const m = friendly(e); set({ notice: m }); beat('error'); scheduleClear(m); }
       }
+      // The mic was lost (unplugged, replaced, sleep) or wouldn't open. Always means always: try again.
+      if (signal.aborted) return;
+      handsRun = null;
+      handsTimer = setTimeout(syncHandsFree, handsFails ? Math.min(30000, retryMs * handsFails) : reopenMs);
     })();
   }
 
@@ -315,7 +329,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
     interrupt() { if (snap.state === 'speaking') { stop(); clearCard(); } },
     destroy() {
       stop(); handsRun?.abort();
-      [cardTimer, beatTimer, historyTimer].forEach(clearTimeout);
+      [cardTimer, beatTimer, historyTimer, handsTimer].forEach(clearTimeout);
       unsubscribe.forEach(f => f?.());
     },
   };

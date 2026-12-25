@@ -23,7 +23,7 @@ function setup(t, over = {}) {
     ...over.api,
   };
   const audio = { play: async (_d, { onStart }) => onStart(), record: async () => ({}), async *utterances() {}, ...over.audio };
-  const e = createEngine({ bridge, api, audio, timing: { guardMs: 0, ownerWaitMs: 80, retryMs: 20 } });
+  const e = createEngine({ bridge, api, audio, timing: { guardMs: 0, ownerWaitMs: 80, retryMs: 20, reopenMs: 5, ...over.timing } });
   t.after(() => e.destroy());
   return { e, on, log, s: () => e.getSnapshot(), spoke: () => log.filter(l => l.startsWith('tts')) };
 }
@@ -148,4 +148,33 @@ test('the emergency stop ends the exchange and says so', async t => {
   d.resolve({ type: 'done', reply: 'late' }); await p;
   assert.equal(x.s().state, 'idle'); assert.equal(x.s().notice, 'Everything stopped.');
   assert.equal(x.s().answer, ''); assert.deepEqual(x.spoke(), []);
+});
+test('always listening reopens a mic that ended or failed, and reports a failure once', async t => {
+  for (const fails of [false, true]) {
+    let opens = 0, notices = 0;
+    const x = setup(t, { api: { transcribe: async () => 'Next, are you there?' }, audio: { async *utterances(sig) {
+      if (++opens < 4) { if (fails) throw new Error('mic is busy'); return; }
+      if (opens === 4) yield {};
+      await new Promise(r => sig.aborted ? r() : sig.addEventListener('abort', r));
+    }, record: async () => null } });
+    let last = ''; x.e.subscribe(() => { const n = x.s().notice; if (n && n !== last) notices++; last = n; });
+    await tick(); x.on.settings({ handsFree: true }); await tick(250);
+    assert.deepEqual(x.log.filter(l => l.startsWith('chat')), ['chat:are you there?']);
+    assert.equal(notices, fails ? 1 : 0);
+    x.on.settings({ handsFree: false }); const n = opens; await tick(60);
+    assert.equal(opens, n);                                   // off means no more attempts
+  }
+});
+test('always listening says once why speech without the name was ignored', async t => {
+  const heard = ['what about tomorrow', 'and the day after']; let n = 0;
+  const x = setup(t, { timing: { followMs: 0 }, api: { transcribe: async () => heard.shift() ?? '' }, audio: { record: async () => null, async *utterances(sig) {
+    await new Promise(r => setTimeout(r, 15));
+    while (n < 2 && x.log.some(l => l.startsWith('chat')) && !sig.aborted) { n++; yield {}; }
+    await new Promise(r => sig.aborted ? r() : sig.addEventListener('abort', r));
+  } } });
+  const hints = []; x.e.subscribe(() => { if (/Start with/.test(x.s().answer) && hints.at(-1) !== x.s().answer) hints.push(x.s().answer); });
+  await tick(); x.on.settings({ handsFree: true }); await tick();
+  await x.e.send('hello'); await tick(60);
+  assert.equal(n, 2); assert.equal(hints.length, 1);
+  assert.deepEqual(x.log.filter(l => l.startsWith('chat')), ['chat:hello']);
 });

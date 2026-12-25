@@ -52,7 +52,7 @@ export async function record({ signal, stream, onLevel = () => {}, onMic = () =>
         if (!speech) floor += (rms - floor) * 0.05;
         loud = speech ? loud + 1 : 0;
         if (loud >= 3 || (heardAt && speech)) heardAt = now;
-        if (heardAt ? now - heardAt > silenceMs || now - t0 > maxMs : now - t0 > waitMs) resolve(!!heardAt);
+        if (heardAt ? now - heardAt > silenceMs || now - t0 > maxMs : now - t0 > waitMs && !loud) resolve(!!heardAt);
       }, 50);
     });
     if (recorder.state !== 'inactive') recorder.stop();
@@ -67,15 +67,51 @@ export async function record({ signal, stream, onLevel = () => {}, onMic = () =>
   }
 }
 
-/** Hold the mic open and yield utterances until aborted (hands-free mode). */
-export async function* utterances(signal) {
-  const stream = await openMic();
+/** The input macOS is using now. Its name changes when a headset connects or goes away. */
+const inputName = async () => {
+  const all = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  const mics = all.filter(d => d.kind === 'audioinput');
+  return (mics.find(d => d.deviceId === 'default') || mics[0])?.label || '';
+};
+const DEAD_ROUNDS = 4;      // this many 15 s rounds of pure zeros: the mic is open but delivers nothing
+
+/**
+ * Hold the mic open and yield utterances until aborted (hands-free mode). Also returns when
+ * the mic stops being useful (unplugged, replaced, silent after sleep): the caller reopens it.
+ * The next recording starts before an utterance is handed over, so nothing said meanwhile is lost.
+ */
+export async function* utterances(signal, { open = openMic, take = record, name = inputName, devices = navigator.mediaDevices } = {}) {
+  const stream = await open();
+  const mine = new AbortController();            // ends our recording whichever way we leave
+  const end = () => mine.abort();
+  signal.addEventListener('abort', end, { once: true });
+  let changed = false, zeros = 0, sound = false;
+  const opened = await name();
+  const onDevices = async () => { if (await name() !== opened) { changed = true; end(); } };
+  devices?.addEventListener?.('devicechange', onDevices);
+  const next = () => {
+    const p = take({ signal: mine.signal, stream, waitMs: 15000, silenceMs: 1000, maxMs: 20000, onLevel: l => { if (l > 0) sound = true; } });
+    p.catch(() => {});                           // reported where it is awaited
+    return p;
+  };
   try {
-    while (!signal.aborted && stream.active) {
-      const blob = await record({ signal, stream, waitMs: 15000, silenceMs: 1000, maxMs: 20000 });
+    if (signal.aborted) return;
+    let pending = next();
+    for (;;) {
+      const blob = await pending;
+      if (signal.aborted || changed || !stream.active) return;
+      zeros = sound ? 0 : zeros + 1;
+      sound = false;
+      if (zeros >= DEAD_ROUNDS) return;
+      pending = next();
       if (blob) yield blob;
     }
-  } finally { closeStream(stream); }
+  } finally {
+    end();
+    signal.removeEventListener('abort', end);
+    devices?.removeEventListener?.('devicechange', onDevices);
+    closeStream(stream);
+  }
 }
 
 /** Play encoded audio; resolves when it ends or the signal aborts. */
