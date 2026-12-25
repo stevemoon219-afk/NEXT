@@ -68,7 +68,7 @@ def wait(check, seconds=3):
 class Screen(unittest.TestCase):
     """A Mac with one Chrome window, no real Accessibility calls and no network."""
     def setUp(self):
-        explain._cache.clear(); FakeFollow.gone = False
+        explain._cache.clear(); explain._today.update(day=None, bubbles={}); FakeFollow.gone = False
         self.model, self.here, self.seen = FakeModel(), target(), []
         real_set = overlay.channel.set
         def spy(key, item):
@@ -156,11 +156,20 @@ class Bubbles(Screen):
         explain.start("point", 1, 1); text("One.")                   # a new bubble on the same thing: cached
         self.assertEqual(len(self.model.calls), 3)
 
-    def test_no_deeper_after_level_three(self):
-        self.model.replies = [reply()]
+    def test_deeper_from_level_three_opens_the_tutor(self):
+        self.model.replies = [reply("Because.")]
         bid = explain.start("point", 1, 1, level=3)
-        self.assertNotIn("deeper", self.settled()["actions"])
-        self.assertFalse(explain.act(bid, "deeper"))
+        self.assertIn("deeper", self.settled()["actions"])
+        with patch("tutor.from_bubble") as opened:
+            self.assertTrue(explain.act(bid, "deeper")); wait(lambda: opened.called)
+        self.assertEqual(opened.call_args[0][0].texts[3]["text"], "Because.")
+
+    def test_third_time_in_a_day_offers_a_lesson(self):
+        explain._today.update(day=None, bubbles={})
+        self.model.replies = [reply()]
+        for n in range(3):
+            explain.start("point", 1, 1); i = self.settled()
+            self.assertEqual(("tutor" in i["actions"], i["body"]["offer"]), (n == 2, n == 2))
 
     def test_target_gone_closes(self):
         self.model.replies = [reply()]

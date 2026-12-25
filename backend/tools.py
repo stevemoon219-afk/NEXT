@@ -22,6 +22,7 @@ from pathlib import Path
 import requests
 
 import approvals
+import calc
 import config
 import policy
 
@@ -269,6 +270,19 @@ def mode_text(name: str) -> str:
         return ""
     p = MODES_DIR / f"{name}.md"
     return _parse_front_matter(p.read_text())[1].strip() if p.exists() else ""
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Calculator
+# ═════════════════════════════════════════════════════════════════════════════
+
+@tool("calculate",
+      "Work out one numeric expression exactly as written, such as 2*pi*sqrt(1.5/9.8) or 3**7 - 5. Use it for every number you state. "
+      "Numbers, + - * / **, brackets, pi, e, and functions such as sqrt, exp, log (natural), log10, sin, cos, tan (radians), atan2, "
+      "factorial and comb. Exponents up to 100. No variables: put the numbers in.",
+      {"expression": {"type": "string"}}, ["expression"])
+def calculate(expression: str):
+    return calc.show(calc.evaluate(expression))
 
 
 # ═════════════════════════════════════════════════════════════════════════════

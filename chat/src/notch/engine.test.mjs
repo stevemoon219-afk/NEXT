@@ -14,7 +14,7 @@ function setup(t, over = {}) {
     getMode: async () => ({ stealth: !!over.stealth, handsFree: false }), getVoiceOwner: async () => ({ owner: over.owner || 'notch' }),
     setFocus: v => log.push(`focus:${v}`), setInteractive() {}, reportActivity: a => log.push(`act:${a.state}`),
     setStealth: async v => { log.push(`main:${v}`); },
-    openHud: () => log.push('hud:open'), closeHud: () => log.push('hud:close'),
+    openTutor: p => log.push(`tutor:${p.topic}`), openHud: () => log.push('hud:open'), closeHud: () => log.push('hud:close'),
   };
   const api = {
     history: async () => [], screens: async () => { log.push('screens'); return ['img']; },
@@ -189,4 +189,18 @@ test('a bubble is read aloud, but not in stealth', async t => {
   const x = setup(t); await tick();
   x.on.say({ text: 'It is a slope.' }); await tick(); assert.deepEqual(x.spoke(), ['tts:It is a slope.']); assert.equal(x.s().state, 'idle');
   x.on.mode({ stealth: true }); x.on.say({ text: 'Again.' }); await tick(); assert.equal(x.spoke().length, 1);
+});
+test('“teach me …” offers the tutor until the next message', async t => {
+  const x = setup(t);
+  await x.e.send('Teach me the chain rule.');
+  assert.equal(x.s().lesson, 'the chain rule'); assert.equal(x.s().answer, 'Hi.');
+  x.e.openTutor(x.s().lesson);
+  assert.ok(x.log.includes('tutor:the chain rule')); assert.equal(x.s().lesson, null);
+  await x.e.send('hello'); assert.equal(x.s().lesson, null);
+});
+test('due reviews appear once a day, only in the open widget', async t => {
+  let asked = 0;
+  const x = setup(t, { api: { due: async () => { asked++; return [{ id: 'a', name: 'Limits' }]; } } });
+  assert.deepEqual(x.s().due, []); x.e.expand(); await tick(); assert.equal(x.s().due[0].name, 'Limits');
+  x.e.collapse(); assert.deepEqual(x.s().due, []); x.e.expand(); await tick(); assert.deepEqual(x.s().due, []); assert.equal(asked, 1);
 });

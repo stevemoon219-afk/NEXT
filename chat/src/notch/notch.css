@@ -51,6 +51,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .pill.go { background: #eceef2; color: #05070f }
 
 /* widget */
+.due { padding: 2px 18px 6px; font-size: 13px; color: #a1a8b5 }
+.due button { margin-left: 8px; color: #9cc0ff; text-decoration: underline; text-underline-offset: 3px }
 .widget { display: flex; flex-direction: column; height: 100%; width: 432px }
 header { display: flex; align-items: center; gap: 8px; padding: 10px 10px 6px 18px }
 header b { font-weight: 600; letter-spacing: .12em; font-size: 12.5px }

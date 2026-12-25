@@ -1026,6 +1026,7 @@ export default function Next() {
       {showTeachBoard && !showWorkspace && (
         <div style={{ position:"fixed", top:TOP, left:RAIL, right:0, bottom:NAV, zIndex:15, padding:"6px 16px 8px", animation:"n-center-in 0.25s ease-out" }}>
           <WhiteboardPanel rawContent={rawContent} taskName={taskName} streaming={streaming} onClose={resetMode}
+            onTutor={taskName ? () => (window.nextDesktop?.openTutor ? window.nextDesktop.openTutor({ topic: taskName }) : window.open(`/tutor.html?topic=${encodeURIComponent(taskName)}`, "_blank")) : undefined}
             onSwitchCanvas={() => setTeachCanvas(true)}/>
           {teachCanvas && <InfiniteBoard onClose={() => setTeachCanvas(false)}/>}
         </div>

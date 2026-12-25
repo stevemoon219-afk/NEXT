@@ -45,3 +45,9 @@ test('keeps its side while the text grows, and the tail points at the target', (
   assert.equal(p.y + tailAt(p, SIZE, t), 420);
 });
 test('a box can be drawn from any corner', () => assert.deepEqual(rectOf({ x: 9, y: 8 }, { x: 2, y: 3 }), [2, 3, 7, 5]));
+test('the tutor tail starts at its window and ends at the target', async () => {
+  const { wedge } = await import('./logic.js');
+  const [a, b, tip] = wedge([200, 0, 400, 400], [50, 180, 100, 40]);
+  assert.deepEqual([a[0], b[0], tip[0]], [200, 200, 150]); assert.equal(Math.abs(a[1] - b[1]), 22);
+  assert.equal(wedge([0, 0, 400, 400], [50, 180, 100, 40]), null);
+});

@@ -1,3 +1,5 @@
+import { teachTopic } from '../notch/logic.js';
+
 /**
  * MessageBubble — renders one turn.
  *
@@ -9,6 +11,7 @@
 export default function MessageBubble({ message, onConfirm, onCancel }) {
   const { role, content, streaming, attachments = [], confirmAction, thinking } = message;
   const isUser = role === 'user';
+  const topic = isUser ? teachTopic(content || '') : null;
 
   // ── CONFIRM card ──────────────────────────────────────────────────────────
   if (confirmAction) {
@@ -84,6 +87,7 @@ export default function MessageBubble({ message, onConfirm, onCancel }) {
             {streaming && <span className="cursor" aria-hidden>▋</span>}
           </div>
         )}
+        {topic && <a className="open-tutor" href={`/tutor.html?topic=${encodeURIComponent(topic)}`}>Open in tutor</a>}
       </div>
 
       {isUser && (

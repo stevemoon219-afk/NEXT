@@ -132,6 +132,7 @@ export default function WhiteboardPanel({
   streaming,
   onClose,
   onSwitchCanvas,
+  onTutor,
   standalone = false,
 }) {
   const [dark, setDark] = useState(true);
@@ -245,6 +246,7 @@ export default function WhiteboardPanel({
         </span>
         <div style={{ flex: 1 }} />
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+          {onTutor && <Button onClick={onTutor} style={toolStyle}>Open in tutor</Button>}
           {onSwitchCanvas && <Button onClick={onSwitchCanvas} style={toolStyle}>Draw</Button>}
           <Button onClick={() => setDark(d => !d)} style={toolStyle}>{dark ? "Light" : "Dark"}</Button>
           <Button onClick={handleReplay} disabled={!rawContent} style={toolStyle}>Replay</Button>

@@ -29,6 +29,12 @@ const Confirm = ({ engine }) => (
   </div>
 );
 
+const Lesson = ({ engine, topic }) => (
+  <div className="confirm" onClick={e => e.stopPropagation()}>
+    <button className="pill" onClick={() => engine.openTutor(topic)}>Open in tutor</button>
+  </div>
+);
+
 function Card({ engine, s, view }) {
   const text = view.mirrored ? s.mirror.response || s.mirror.transcript : s.answer || (s.notice ? '' : s.caption);
   const busy = view.state !== 'idle';
@@ -45,6 +51,7 @@ function Card({ engine, s, view }) {
       {text && <div className="say">{tidy(text)}</div>}
       {s.notice && <div className="say notice">{s.notice}</div>}
       {s.confirm && !busy && <Confirm engine={engine} />}
+      {s.lesson && text && <Lesson engine={engine} topic={s.lesson} />}
     </div>
   );
 }
@@ -62,7 +69,7 @@ function Widget({ engine, bridge, s, view }) {
     return () => { removeEventListener('focus', focus); off?.(); };
   }, [bridge]);
   const toEnd = () => { list.current.scrollTop = list.current.scrollHeight; };
-  useLayoutEffect(toEnd, [s.turns, s.answer, s.confirm, s.notice]);
+  useLayoutEffect(toEnd, [s.turns, s.answer, s.confirm, s.notice, s.lesson]);
   useEffect(() => {                  // the list shrinks when the wave strip opens: stay at the end
     const ro = new ResizeObserver(toEnd);
     ro.observe(list.current);
@@ -78,11 +85,15 @@ function Widget({ engine, bridge, s, view }) {
         <button className="icon" title="Open the full NEXT window" onClick={() => { bridge.openHud(); engine.collapse(); }}><Icon d={OPEN} /></button>
         <button className="icon" title="Collapse (Esc)" onClick={engine.collapse}><Icon d={CLOSE} /></button>
       </header>
+      {s.due.length > 0 && (
+        <p className="due">Due for review:{s.due.map(c => <button key={c.id} onClick={() => engine.openTutor(`Review: ${c.name}`)}>{c.name}</button>)}</p>
+      )}
       <div className="turns" ref={list} role="log" aria-live="polite">
         {!s.turns.length && !s.notice && <p className="empty">Ask me anything. Your conversations show up here.</p>}
         {s.turns.map((t, i) => <div key={t.id ?? `h${i}`} className={`turn ${t.role}`}>{t.role === 'user' ? t.content : tidy(t.content)}</div>)}
         {s.state === 'thinking' && s.answer && <div className="turn assistant">{tidy(s.answer)}</div>}
         {s.confirm && !busy && <Confirm engine={engine} />}
+        {s.lesson && <Lesson engine={engine} topic={s.lesson} />}
         {s.notice && <div className="turn notice">{s.notice}</div>}
       </div>
       <div className={`strip ${busy ? 'on' : ''}`}>{busy && <Wave engine={engine} view={view} />}</div>

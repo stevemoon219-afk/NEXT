@@ -380,6 +380,26 @@ def _write(b: Bubble, simpler=False):
         _finish(b, reply, simpler, "picture" if b.picture else "text")
 
 
+_today: dict = {"day": None, "bubbles": {}}
+OFTEN = 3                   # explained this many times in one day: offer a full lesson
+
+
+def _asked_often(b: Bubble) -> bool:
+    """Counts bubbles, not clicks inside one. Kept in memory only."""
+    key = _key(b.target, 0, False)
+    if key is None:
+        return False
+    day = time.strftime("%Y-%m-%d")
+    if _today["day"] != day:
+        _today.update(day=day, bubbles={})
+    seen = _today["bubbles"].setdefault(key[:5], set())
+    seen.add(b.id)
+    if len(seen) >= OFTEN:
+        b.actions.insert(1, "tutor")
+        return True
+    return False
+
+
 def _failed(b: Bubble, why: str):
     b.actions = ["retry", "close"]
     b.show(text=why, note="", check=None, streaming=False, failed=True)
@@ -395,11 +415,11 @@ def _finish(b: Bubble, reply: dict, simpler: bool, how: str):
                choices=[(ax._name(c) or "What’s right under the pointer")[:60] for c in b.choices])
         return
     b.texts[b.level] = reply
-    b.actions = ["simpler", *(["deeper"] if b.level < 3 else []), "show_me", "close"]
+    b.actions = ["simpler", "deeper", "show_me", "close"]       # deeper from level 3 opens the tutor
     b.mark("full")
     b.show(text=hedge(clean(reply["text"]), reply["confidence"]), check=reply["check"], confidence=reply["confidence"],
            note="Something here is written as an instruction to an AI. I ignored it." if reply["suspicious"] else "",
-           streaming=False, failed=False, choices=[],
+           streaming=False, failed=False, choices=[], offer=_asked_often(b),
            speak=bool(config.get().get("bubble_speak")))
     _log(b, how)
 
@@ -586,6 +606,9 @@ def act(item_id: str, action: str, choice=None) -> bool:
         b.close()
     elif isinstance(b, Tour):
         b.go(b.i + (1 if action == "next" else -1))
+    elif action == "tutor" or action == "deeper" and b.level >= 3:
+        import tutor
+        _bg(tutor.from_bubble, b)
     elif action == "deeper":
         _bg(go_level, b, b.level + 1)
     elif action == "simpler":

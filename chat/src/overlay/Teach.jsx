@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { lineFor, place, rectOf, tailAt } from './logic.js';
+import { lineFor, place, rectOf, tailAt, wedge } from './logic.js';
 
 const LAMP = 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z';
 const FLAG = 'M5 21V4M5 4h11l-2 4 2 4H5';
 const LEVELS = { 1: 'What', 2: 'Why', 3: 'Derive' };
 const LABELS = {
-  simpler: 'Simpler', deeper: 'Deeper', show_me: 'Show me', close: 'Close', retry: 'Try again', next: 'Next', back: 'Back',
+  simpler: 'Simpler', tutor: 'Full lesson', deeper: 'Deeper', show_me: 'Show me', close: 'Close', retry: 'Try again', next: 'Next', back: 'Back',
 };
 const HINTS = {
   teach: { deeper: '⌃⌥↑', simpler: '⌃⌥↓', close: '⌃⌥Esc' },
@@ -74,6 +74,7 @@ export default function Teach({ item, view, bridge, taken }) {
           {body.text ? <p>{body.text}</p> : <p className="wait">{body.picture ? 'Looking at a picture of this spot…' : 'Reading this…'}</p>}
           {body.check && <p className="check">{body.check}</p>}
           {body.hint && <p className="check">{body.result === 'shown' ? body.hint : `Not that one. ${body.hint}`}</p>}
+          {body.offer && !body.streaming && <p className="note">This is the third time today. A full lesson might make it stick.</p>}
           {body.note && <p className="note">{body.note}</p>}
         </div>
         {body.choices?.length > 0 && (
@@ -88,6 +89,17 @@ export default function Teach({ item, view, bridge, taken }) {
         </footer>
       </section>
     </>
+  );
+}
+
+/** Joins the tutor window to what it was opened on. The window itself is drawn by electron/tutor. */
+export function Tail({ tail, origin }) {
+  const box = local(tail.box, origin), t = local(tail.target, origin), points = wedge(box, t);
+  return points && (
+    <svg className="layer" aria-hidden="true">
+      <polygon className="wedge" points={points.map(p => p.join(',')).join(' ')} />
+      <rect className="ring" x={t[0] - 3} y={t[1] - 3} width={t[2] + 6} height={t[3] + 6} rx="7" />
+    </svg>
   );
 }
 

@@ -59,3 +59,8 @@ test('confirm', () => {
   assert.equal(L.parseConfirm('CONFIRM: delete the file'), 'delete the file');
   assert.equal(L.parseConfirm('I can confirm: yes'), null);
 });
+test('finds the topic of a teach-me request', async () => {
+  const { teachTopic } = await import('./logic.js');
+  for (const [text, topic] of [['teach me the chain rule', 'the chain rule'], ['Hey, please teach me about Kant!', 'Kant'], ['Can you teach me how to solve 2x = 4?', 'how to solve 2x = 4'],
+    ['teach me something', null], ['She will teach me piano', null], ['what is the chain rule', null], ['', null]]) assert.equal(teachTopic(text), topic, text);
+});

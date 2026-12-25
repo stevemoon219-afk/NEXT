@@ -80,6 +80,12 @@ export function spokenText(reply, max = 300) {
 export const refersToScreen = text =>
   /\b(my|the|this) (screen|display|monitor|window)\b|\b(look|looking) at (this|that|my)\b|\bwhat am i looking at\b|\bon[- ]screen\b/i.test(text);
 
+/** The topic of “teach me …”, or null. */
+export function teachTopic(text) {
+  const m = String(text).trim().match(/^(?:(?:hey|ok|okay|so|please|next|now|can you|could you|will you|i want you to)[\s,.!]+)*teach me\s+(?:(?:about|on|more about|something about)\s+)?(.+?)[\s.!?]*$/is);
+  return m && !/^(something|anything|stuff|more|now|please)$/i.test(m[1]) ? m[1] : null;
+}
+
 // ── Confirmation ────────────────────────────────────────────────────────────
 export function parseConfirm(reply) {
   const m = reply.match(/^\s*CONFIRM:\s*([\s\S]+)/);

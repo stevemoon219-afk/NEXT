@@ -66,5 +66,12 @@ export function lineFor(p, [w, h], [tx, ty, tw, th]) {
   const edge = (ox, oy, hw, hh, dx, dy) => { const s = Math.min(hw / (Math.abs(dx) || 1e-6), hh / (Math.abs(dy) || 1e-6), 1); return [ox + dx * s, oy + dy * s]; };
   return [...edge(bx, by, w / 2, h / 2, cx - bx, cy - by), ...edge(cx, cy, tw / 2, th / 2, bx - cx, by - cy)];
 }
+/** The tutor window's tail: a wedge from its edge to the target. null when they overlap. */
+export function wedge(box, target) {
+  if (hits(box, target)) return null;
+  const [x1, y1, x2, y2] = lineFor({ x: box[0], y: box[1] }, [box[2], box[3]], target);
+  const d = Math.hypot(x2 - x1, y2 - y1) || 1, nx = -(y2 - y1) / d * 11, ny = (x2 - x1) / d * 11;
+  return [[x1 + nx, y1 + ny], [x1 - nx, y1 - ny], [x2, y2]];
+}
 /** A rectangle from two corners, in any order. */
 export const rectOf = (a, b) => [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(a.x - b.x), Math.abs(a.y - b.y)];

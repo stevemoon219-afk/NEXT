@@ -10,12 +10,12 @@
  * Bump CACHE_VERSION after any deploy to evict stale assets on all clients.
  */
 
-const CACHE_VERSION = 'next-chat-v3';
+const CACHE_VERSION = 'next-chat-v4';
 
 const API_PREFIXES = [
   '/chat', '/stt', '/upload', '/memory',
   '/schedule', '/news', '/research', '/screenshot', '/shutdown', '/ws',
-  '/health',
+  '/health', '/api',
 ];
 
 function isApiCall(url) {

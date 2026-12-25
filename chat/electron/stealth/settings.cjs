@@ -11,6 +11,7 @@ const DEFAULTS = Object.freeze({
   hotkeyListen:    'Control+Option+L',
   hotkeyQuickHide: 'Control+Option+H',
   hotkeyExplain:   'Control+Option+E',
+  hotkeyTutor:     'Control+Option+B',
   hotkeyStop:      'Control+Option+Command+Escape',
 });
 

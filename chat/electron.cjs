@@ -8,6 +8,7 @@
  *            the global hotkey, or the typed/spoken command. Never at launch or on a tray click.
  *   Full   — the original full-size window, reachable from the tray menu.
  *   Overlay — bubbles that ask Steve before NEXT acts, and the emergency stop (electron/overlay).
+ *   Tutor  — the large teaching bubble (electron/tutor).
  *   Cursors — click-through overlay drawing each working agent's arrow (electron/cursors).
  *
  * Menu-bar icon, stealth mode and global shortcuts live in electron/stealth.
@@ -22,6 +23,7 @@ const { createNotch }   = require('./electron/notch/index.cjs');
 const { createStealth } = require('./electron/stealth/index.cjs');
 const { createCursors } = require('./electron/cursors/index.cjs');
 const { createOverlay }   = require('./electron/overlay/index.cjs');
+const { createTutor }     = require('./electron/tutor/index.cjs');
 const { createEmergency } = require('./electron/overlay/emergency.cjs');
 
 const IS_DEV     = process.env.NODE_ENV === 'development';
@@ -49,6 +51,7 @@ let notch       = null;
 let stealth     = null;
 let cursors     = null;   // agent cursors drawn while NEXT controls the Mac
 let overlay     = null;   // bubbles
+let tutor       = null;   // large tutor bubble
 let emergency   = null;   // stop hotkey and heartbeat
 let quitting    = false;   // lets the panel really close on Quit instead of just hiding
 let panelWin     = null;
@@ -148,7 +151,7 @@ let appActive = false;
 app.on('did-become-active', () => { appActive = true; });
 app.on('did-resign-active', () => { appActive = false; });
 function yieldFocus() {
-  if (appActive && !isPanelShown() && !fullWin?.isVisible()) { app.hide(); app.show(); }
+  if (appActive && !isPanelShown() && !fullWin?.isVisible() && !tutor?.focused()) { app.hide(); app.show(); }
 }
 // isVisible() stays true for a minimized window even though nothing is on screen — treat
 // "minimized" the same as "hidden" so the tray/hotkey toggle always does the visible thing.
@@ -182,13 +185,14 @@ function broadcast(channel, payload) {
 function toPanel(channel, payload) { if (panelWin) panelWin.webContents.send(channel, payload); }
 
 // Only one window may hold the microphone.
-let voiceOwner = 'notch';
+let voiceOwner = 'notch', tutorMic = false;   // tutorMic: Steve pressed the tutor's microphone
 function updateVoiceOwner() {
-  const owner = isPanelShown() && !notch?.isActive() ? 'hud' : 'notch';
+  const owner = tutorMic && !notch?.isActive() ? 'tutor' : isPanelShown() && !notch?.isActive() ? 'hud' : 'notch';
   if (owner === voiceOwner) return;
   voiceOwner = owner;
   broadcast('voice:owner', { owner });
 }
+function setTutorMic(on) { tutorMic = on; updateVoiceOwner(); return voiceOwner; }
 function onPanelVisibility() {
   toPanel('hud:visibility', { visible: isPanelShown() });
   updateVoiceOwner();
@@ -205,6 +209,7 @@ function mirrorHud(s) {
 
 function quickHide() {
   toPanel('hud:quiet');
+  tutor?.quiet();
   hidePanel();
   notch?.quickHide();
 }
@@ -219,6 +224,7 @@ const STOP_TEXT = {
 function hideEverything() {
   overlay?.pause();
   cursors?.pause();
+  tutor?.quiet();
   toPanel('hud:quiet');
 }
 function reportStop(how) {
@@ -255,6 +261,16 @@ function extraMenuItems() {
   ];
 }
 
+// The hotkey: closes the tutor when Steve is in it; otherwise opens it, on the open bubble's subject if there is one.
+function toggleTutor() {
+  if (tutor.focused()) { tutor.hide(); return; }
+  if (!overlay.explaining()) { tutor.open(); return; }
+  overlay.openTutor().catch(() => tutor.open());
+}
+
+ipcMain.on('tutor:open-topic', (_e, p) => {
+  if (typeof p?.topic === 'string' && p.topic.trim()) tutor?.open({ topic: p.topic.trim().slice(0, 2000) });
+});
 ipcMain.on('hud:open', showPanel);
 ipcMain.on('hud:close', hidePanel);
 ipcMain.on('hud:state', (_e, s) => mirrorHud(s));
@@ -309,6 +325,7 @@ if (!gotLock) {
       onOpenHud: showPanel,
       onStop: () => emergency?.stop(),
       onExplain: () => overlay?.explain(),
+      onTutor: toggleTutor,
       onToggleHover: toggleHover,
       getHover: () => hover,
       getExtraMenuItems: extraMenuItems,
@@ -324,7 +341,7 @@ if (!gotLock) {
     stealth.onChange(({ stealth: on }) => {
       notch.setStealth(on);
       overlay?.refresh();
-      if (on) hidePanel();
+      if (on) { hidePanel(); tutor?.quiet(); }
     });
     let wasActive = false;
     notch.onActivity(({ active }) => {
@@ -337,11 +354,23 @@ if (!gotLock) {
     notch.start();
     cursors = createCursors({ backendUrl: BACKEND });
     cursors.start();
+    tutor = createTutor({
+      backendUrl: BACKEND,
+      pageFile: path.join(__dirname, 'dist', 'tutor.html'),
+      preloadPath: path.join(__dirname, 'preload.cjs'),
+      userDataPath: app.getPath('userData'),
+      onMic: setTutorMic,
+      onChange: () => overlay?.refresh(),
+      onDetached: () => overlay?.dropTail(),
+      onHidden: () => { if (!notch?.window()?.isFocused()) yieldFocus(); },
+    });
     overlay = createOverlay({
       backendUrl: API,
       pageFile: path.join(__dirname, 'dist', 'overlay.html'),
       preloadPath: path.join(__dirname, 'preload.cjs'),
       getMode: () => stealth.get(),
+      onTutor: what => tutor.open(what),
+      getTutor: () => tutor.bounds(),
       onLooking: on => notch.send('notch:looking', { on }),
       onTour: on => notch.send('notch:tour', { on }),
       onSpeak: text => notch.send('notch:say', { text }),
@@ -359,6 +388,6 @@ if (!gotLock) {
   });
 
   app.on('before-quit', () => { quitting = true; });
-  app.on('will-quit', () => { stealth?.destroy(); notch?.destroy(); cursors?.destroy(); overlay?.destroy(); emergency?.destroy(); globalShortcut.unregisterAll(); });
+  app.on('will-quit', () => { stealth?.destroy(); notch?.destroy(); cursors?.destroy(); overlay?.destroy(); tutor?.destroy(); emergency?.destroy(); globalShortcut.unregisterAll(); });
   app.on('window-all-closed', () => { /* menu-bar app: stay resident when panel/full window close */ });
 }

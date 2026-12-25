@@ -49,6 +49,7 @@ button:disabled { opacity: .5; }
 .ring { fill: none; stroke: #4f8cff; stroke-width: 2; }
 .ring.pulse { animation: pulse .6s ease-in-out 3 alternate; }
 @keyframes pulse { to { stroke-width: 5; } }
+.wedge { fill: #4f8cff; }
 .link { stroke: #4f8cff; stroke-width: 1.5; }
 .dim { fill: rgba(0, 0, 0, .32); }
 

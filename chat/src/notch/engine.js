@@ -4,7 +4,7 @@
  * aborted (quick hide, interrupt, a newer request) is dropped.
  */
 import {
-  transition, parseConfirm, yesNo, spokenText, refersToScreen, wakeRequest, isEcho, cardMs, unheard, stillHere,
+  transition, parseConfirm, yesNo, spokenText, refersToScreen, wakeRequest, isEcho, cardMs, unheard, stillHere, teachTopic,
 } from './logic.js';
 
 const NAME_HINT = 'I heard you. Start with “Next” so I know it’s for me.';
@@ -17,6 +17,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
   let snap = {
     state: 'idle', expanded: false, stealth: false, handsFree: false, owner: 'notch',
     caption: '', answer: '', notice: '', beat: null, confirm: null, turns: [], mirror: null, looking: false,
+    lesson: null, due: [],                 // lesson: topic of a “teach me …”; due: reviews, shown once a day
   };
   const live = { level: 0, mirror: 0 };   // read every frame by the canvas; never triggers a render
   const subs = new Set();
@@ -28,6 +29,8 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
   let lastSaid = '', quietAt = 0;
   let handsTimer, handsFails = 0;         // reopening the mic after it was lost
   let touring = false;                    // a guided tour is open: "next" is an answer, not our name
+  let dueDay = null;                      // the day due reviews were last shown
+  try { dueDay = localStorage.getItem('next-due-day'); } catch { /* no storage */ }
   let hintUntil = 0;                      // always listening: until then, say once why speech was ignored
   let followUntil = 0;                    // always listening: until then, no need to say "Next" again
 
@@ -60,7 +63,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
   }
   function note(text) { set({ answer: text }); scheduleClear(text); }
   function stop() { run?.abort(); run = null; go('reset'); }
-  function begin() { stop(); clearCard(); run = new AbortController(); return run.signal; }
+  function begin() { stop(); clearCard(); set({ lesson: null }); run = new AbortController(); return run.signal; }
 
   const friendly = e =>
     e?.name === 'NotAllowedError' ? 'NEXT needs microphone access (System Settings → Privacy & Security).'
@@ -155,7 +158,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
 
     const question = parseConfirm(full);
     const shown = question ? `${question.replace(/[.?!\s]+$/, '')}. Shall I go ahead?` : full;
-    set({ turns: [...snap.turns, reply(shown)], caption: '', answer: shown, confirm: question });
+    set({ turns: [...snap.turns, reply(shown)], caption: '', answer: shown, confirm: question, lesson: question ? null : teachTopic(text) });
     beat('success');
     await say(spokenText(shown), signal);
     if (signal.aborted) return;
@@ -276,20 +279,34 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
       historyTimer = setTimeout(loadHistory, retryMs);
     }
   }
+  /** At most three due reviews, on the first look at the widget each day. */
+  async function loadDue() {
+    const today = new Date().toDateString();
+    if (dueDay === today || !api.due) return;
+    try {
+      const due = await api.due();
+      if (!snap.expanded) return;
+      dueDay = today;
+      try { localStorage.setItem('next-due-day', today); } catch { /* no storage: once per start */ }
+      set({ due });
+    } catch { /* the backend is down: next time */ }
+  }
+  function openTutor(topic) { bridge.openTutor?.({ topic }); clearCard(); set({ lesson: null, due: [] }); collapse(); }
   function expand() {
     bridge.setFocus(true);
     if (snap.expanded) return;
     set({ expanded: true });
     loadHistory();
+    loadDue();
   }
   function collapse() {
     clearTimeout(historyTimer);
-    if (snap.expanded) set({ expanded: false, ...(snap.notice === OFFLINE && { notice: '' }) });
+    if (snap.expanded) set({ expanded: false, due: [], ...(snap.notice === OFFLINE && { notice: '' }) });
     bridge.setFocus(false);
   }
   function quickHide() {
     stop(); clearCard();
-    set({ confirm: null, turns: [], beat: null });
+    set({ confirm: null, turns: [], beat: null, lesson: null });
     collapse();
   }
   function onMirror(m) {
@@ -329,7 +346,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
     live, set,
     getSnapshot: () => snap,
     subscribe(f) { subs.add(f); return () => subs.delete(f); },
-    send, listen, expand, collapse, quickHide,
+    send, listen, expand, collapse, quickHide, openTutor,
     hover(v) { keepCard = v; },
     answerConfirm: yes => send(yes ? 'Yes' : 'No'),
     interrupt() { if (snap.state === 'speaking') { stop(); clearCard(); } },

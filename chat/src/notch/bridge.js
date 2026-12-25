@@ -25,7 +25,7 @@ function stub() {
     onSummon: on('summon'), onQuickHide: on('hide'),
     setInteractive() {}, setFocus() {}, reportActivity() {},
     onHudMirror: on('mirror'), getVoiceOwner: async () => ({ owner: 'notch' }), onVoiceOwner: on('owner'),
-    openHud() {}, closeHud() {},
+    openHud() {}, closeHud() {}, openTutor() {},
     emit,
   };
 }

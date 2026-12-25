@@ -1,8 +1,88 @@
-# Overlay build: handoff after Phase 1
+# Overlay build: handoff after Phase 2
+
+Branch `feat/overlay-guardian`, December 26, 2026. Phase 2 was committed and installed on December 26, 2026. Steve's hands-on checks are still open.
+
+## Built
+
+- **Lessons** (`backend/tutor.py`): goal, diagnose, hook, teach, try, respond, transfer, close. The backend decides the step, so the model can't skip ahead. All seven modes work, with Derive as the default for math and physics.
+- **Learner records** (`backend/learner.py`): evidence, review dates and unfinished lessons in `~/.next/learner.db`. You can view and delete records on the tutor's start screen.
+- **Calculator** (`backend/calc.py`): `calculate` for every model call, and the points for plots. It never uses `eval()`.
+- **Tutor window** (`chat/electron/tutor/`, `chat/src/tutor/`): draggable, resizable, pinnable, with KaTeX math, plots, force diagrams, step diagrams, real code output, sources and uncertain claims. Answers can be typed, spoken, photographed or drawn.
+- **Ways to open it**: `Control + Option + B`, "Next, open the tutor", the menu bar, "Deeper" on a level 3 bubble, "Full lesson" on the third bubble about the same thing in a day, and "Open in tutor" after "teach me ..." in the island, the main window and the phone.
+- **Reviews**: at most three, once a day, as a line in the opened island.
+- **Notes**: each lesson with a graded or taught step saves to `AI/lessons/YYYY-MM-DD-topic.md`.
+
+## Files changed
+
+New: `backend/` (`calc`, `learner`, `tutor`, `prompts/tutor.md`, `prompts/tutor_rules.md`, `prompts/tutor_plan.md`, `tests/test_tutor.py`), `chat/electron/tutor/`, `chat/src/tutor/`, `chat/tutor.html`.
+
+Changed: `backend/` (`tools`, `main`, `explain`, `commands/__init__`, `tests/test_explain`), `chat/electron.cjs`, `chat/preload.cjs`, `chat/electron/overlay/index.cjs`, `chat/electron/stealth/` (`index`, `settings`, `tray`), `chat/src/notch/`, `chat/src/overlay/`, `chat/src/components/MessageBubble.jsx`, `chat/src/index.css`, `chat/public/sw.js`, `chat/vite.config.js`, `chat/package.json` (`katex`, the one allowed dependency), `frontend/src/Next.jsx`, `frontend/src/components/WhiteboardPanel.jsx`.
+
+## Tests passed, with evidence
+
+- Backend 143 of 143 (96 before). Node 72 of 72 (56 before).
+- **Adapts after a wrong answer** (real model, real window): after "I drop the inside and only use the power rule", NEXT named the misconception, then taught the chain rule again as two amplifiers in series instead of repeating the balloon example.
+- **Survives a restart**: the app was closed at "Your turn" and reopened on the same step, with the half-written answer still in the box.
+- **A whole real lesson** on the product rule reached "learned", set a review for the next day and wrote its note. A second model played Steve.
+- **Whole app** (scratch copy, test backend): hotkey opens and closes it, "Deeper" opens it beside the target with a tail, whiteboard, pin, drawing, microphone hand-over between windows, emergency stop hides it at once, and it recovers when the backend goes down and comes back.
+- **Idle memory**: 102 MB for the bubble window and 113 MB for the tutor (limit 350 MB). Idle CPU read 0.0%.
+
+### Grading 20 solved problems, 10 with one planted mistake
+
+| Setting | Mistakes found (need 9) | Correct work rejected (limit 1) |
+| --- | --- | --- |
+| High effort, first version | 9 of 10 | 0 of 10 |
+| Medium effort, first version | 10 of 10 | 0 of 10 |
+| Medium effort, second version, run 1 | 9 of 10 | 0 of 10 |
+| Medium effort, second version, run 2 | 10 of 10 | 0 of 10 |
+
+The first miss had the right feedback but no grade. The second was a broken reply. NEXT now asks again in both cases. The missing-grade fix is in the second version; the broken-reply fix came after these runs and is covered by a unit test only. I wrote the problems and the mistakes myself, so real homework may be harder.
+
+### Speed
+
+With `claude-opus-5`, feedback on an answer starts after about 4 s and finishes in about 9 s (median). A new explanation takes 15 to 25 s, and a lesson's first question 8 to 19 s. The spec sets no targets for these.
+
+## Tests failed or not run
+
+None failed. Not run, because they need Steve's hands or hardware:
+
+- Speaking an answer into the tutor, and saying "Next, open the tutor". Only the hand-over of the microphone was tested.
+- Dragging and resizing with a real mouse, including the tail going away.
+- A photo of real handwriting. A drawing was attached but not sent for grading.
+- The tutor on the real iPhone (tested in a phone-sized window).
+- "Open in tutor" in the main window (built, not clicked).
+- A real live test on screen (tested with simulated replies).
+- A second display, a full-screen app, and VoiceOver.
+
+## Decisions made
+
+- Hook and teach wait for **Continue**, so Steve sets the pace.
+- A concept moves one box per lesson, based on how the lesson ended, not once per answer.
+- "Learned" needs a correct answer to a new problem on the first try with no hints.
+- Practice and Socratic need three right answers in a row before the new situation.
+- For homework, the full solution stays locked until Steve has tried once.
+- A source is shown only if NEXT really opened that page in the lesson. Otherwise the claim is marked uncertain.
+- Programming lessons run code in Anthropic's sandbox, not on this Mac.
+- Photos and drawings are never saved. After a backend restart, a photo has to be sent again.
+- Three extra actions beyond the spec: `next`, `mode` and `resume`.
+
+## Known limits
+
+- NEXT can still make a slip in its own text: in the product rule lesson it wrote 2 x 4 as 4 in a side question, and corrected itself a step later. Use **I disagree** when a number looks wrong.
+- After three misses NEXT tests a prerequisite, but doesn't start a separate lesson on it.
+- One lesson shows at a time. The others are under "Unfinished".
+
+## Next phase
+
+Before Phase 3: do the checks under "not run", plus the open ones from Phase 1. Phase 3 is the Guardian.
+
+---
+
+# Phase 1 (earlier, installed)
 
 Branch `feat/overlay-guardian`, December 26, 2026. Phase 1 was committed and installed on December 26, 2026. Steve's hands-on checks are still open.
 
-## Built
+### Built
 
 - **Finding the target** (`backend/ax.py`): what is under the pointer, or the selected text. It also follows the target, and never reads password fields, excluded apps or private browser windows.
 - **Bubbles** (`backend/explain.py`, `backend/prompts/bubble.md`, `chat/src/overlay/Teach.jsx`): outline, tail, three levels, Simpler, Deeper, Show me, Close, and a 10-minute cache.
@@ -12,13 +92,13 @@ Branch `feat/overlay-guardian`, December 26, 2026. Phase 1 was committed and ins
 - **Commands** in `parser.py`: explain, tour, tutor, hover on/off, clear.
 - **Privacy** (section 9): an eye beside the notch while a picture is on its way to the model, and private windows are blacked out in every screenshot.
 
-## Files changed
+### Files changed
 
 New: `backend/ax.py`, `backend/explain.py`, `backend/prompts/bubble.md`, `backend/prompts/tour.md`, `backend/tests/test_explain.py`, `chat/src/overlay/Teach.jsx`.
 
 Changed: `backend/` (`agent`, `approvals`, `computer`, `config`, `main`, `overlay`, `commands/__init__`, `commands/parser`, `tests/test_commands`), `chat/electron.cjs`, `chat/preload.cjs`, `chat/electron/overlay/` (`index`, `emergency`), `chat/electron/stealth/` (`index`, `settings`, `tray`), `chat/src/notch/` (`Notch.jsx`, `engine.js` and its test, `notch.css`), `chat/src/overlay/` (`Overlay.jsx`, `logic.js` and its test, `overlay.css`).
 
-## Tests passed, with evidence
+### Tests passed, with evidence
 
 - Backend 96 of 96 (67 before). Node 56 of 56 (49 before).
 - **Finding elements: 76 of 80** (the spec asks for 45 of 50): Finder 20, Preview 19, Chrome 19, VS Code 18, of 20 each. "Right" means the control found at the element's centre matched the one macOS lists there. In the four misses NEXT named a control inside or around the listed one.
@@ -27,7 +107,7 @@ Changed: `backend/` (`agent`, `approvals`, `computer`, `config`, `main`, `overla
 - **Corners**: the bubble stayed inside the display at all four corners of the main display.
 - **Whole app** (scratch copy, test backend): the hotkey registers, double press opens the box tool, Escape closes it, the eye appears and goes away, and the emergency stop hides the bubble at once.
 
-### Speed, 8 level 1 bubbles with `claude-opus-5`
+#### Speed, 8 level 1 bubbles with `claude-opus-5`
 
 | Step | Target | Median | Slowest |
 | --- | --- | --- | --- |
@@ -37,7 +117,7 @@ Changed: `backend/` (`agent`, `approvals`, `computer`, `config`, `main`, `overla
 
 These start when the backend gets the request, so the time from the key press to the backend isn't included. Planning a tour took 10.3 and 10.5 s. The spec sets no target for that, but it feels long. `bubble_model` in `backend/config.json` can name a faster model.
 
-## Tests failed or not run
+### Tests failed or not run
 
 None failed. Not run, because they need Steve's hands or hardware:
 
@@ -49,27 +129,22 @@ None failed. Not run, because they need Steve's hands or hardware:
 - A real private browser window or password manager (tested with simulated ones).
 - `bubble_speak` with real sound, VoiceOver, and Reduce Motion.
 
-## Decisions made
+### Decisions made
 
 - `confidence` comes first in the model's JSON, so NEXT knows it is unsure before any text shows.
 - NEXT doesn't switch on extra accessibility detail in Chrome or VS Code: VS Code then asks whether you use a screen reader. Code in VS Code is therefore explained from a small picture around the pointer.
 - From the phone, or with a photo attached, "what is this" stays ordinary chat.
-- "Open the tutor" says it isn't built yet. Offers that lead to the tutor wait for Phase 2.
 - Extra keys work only while a bubble is open: `Control + Option + Up` (Deeper), `Down` (Simpler), `Escape` (Close). In a tour: the arrow keys and Escape.
 - Code checks the tour's task and drops anything like Send, Delete, Buy or Sign in.
 - "Clear the bubbles" never closes an approval.
 - `excluded_apps` starts with common password managers. **Steve needs to add his banking apps and sites** in `backend/config.json`.
 
-## Known limits
+### Known limits
 
 - One bubble or tour at a time.
 - The first question to VS Code or Chrome can find little by name, so NEXT uses a picture that time.
 - The picture is 500 by 350 points, so labels further away, such as a graph's axes, can be missing. Drawing a box fixes that.
 - The code that reads `CONFIRM:` is still there. Remove it once Steve's checks of Phase 1 pass.
-
-## Next phase
-
-Before Phase 2: do the checks under "not run". Phase 2 is the tutor bubble.
 
 ---
 

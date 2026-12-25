@@ -29,6 +29,7 @@ import approvals
 import commands
 import explain
 import overlay
+import tutor
 from origin_guard import OriginGuard, DEV_ORIGINS
 
 load_dotenv()
@@ -50,7 +51,7 @@ _AUTH_PATHS  = ("/tts", "/config", "/modes", "/vault",
 )
 
 # These show or control the Mac's screen, so they never answer another device.
-_LOCAL_ONLY  = ("/screenshot", "/api/explain", "/api/overlay", "/api/control/resume")
+_LOCAL_ONLY  = ("/screenshot", "/api/explain", "/api/overlay", "/api/control/resume", "/api/tutor/open")
 # These need the token even when NEXT_AUTH_TOKEN was never set, which means: refused.
 _TOKEN_ALWAYS = ("/api/approvals", "/api/control")
 _LOCAL_HOSTS  = ("127.0.0.1", "::1", "localhost")
@@ -99,6 +100,7 @@ app.add_middleware(OriginGuard, api_paths=(*_AUTH_PATHS, "/health", "/ws"), extr
 app.include_router(commands.router)      # /api/mode
 app.include_router(overlay.router)       # /api/overlay
 app.include_router(explain.router)       # /api/explain
+app.include_router(tutor.router)         # /api/tutor, /api/learner
 app.include_router(approvals.router)     # /api/approvals, /api/control
 
 app.router.on_startup.append(explain.start_hover)

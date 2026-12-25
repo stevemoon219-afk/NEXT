@@ -11,6 +11,7 @@ async function request(path, opts) {
 const json = (body, signal) => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
 
 export const history = async signal => (await (await request('/memory', { signal })).json()).messages || [];
+export const due = async signal => (await (await request('/api/learner', { signal })).json()).due || [];
 export const screens = async signal => (await (await request('/screenshot', { signal })).json()).images || [];
 export const tts = async (text, signal) => (await request('/tts', json({ text }, signal))).arrayBuffer();
 

@@ -10,7 +10,7 @@ const DISPLAY_EVENTS = ['display-added', 'display-removed', 'display-metrics-cha
 const RETRY_MS = 3000;
 const DOUBLE_MS = 500;                        // the hotkey twice within this: draw a box
 const REGION_MS = 20000;                      // the box tool never stays open longer than this
-const HIDDEN_KINDS = new Set(['capture', 'look']);
+const HIDDEN_KINDS = new Set(['capture', 'look', 'tutor']);
 // Plain keys are taken only while a tour or the box tool is open.
 const KEYS = {
   teach: { 'Control+Option+Up': 'deeper', 'Control+Option+Down': 'simpler', 'Control+Option+Escape': 'close' },
@@ -22,12 +22,12 @@ const SHOWN_IN_STEALTH = new Set(['lock']);   // docs/overlay-spec.md section 5
 const HEADERS = { 'Content-Type': 'application/json', 'User-Agent': `NEXT Electron/${process.versions.electron}` };
 
 function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({}), log = console.warn,
-  onLooking = () => {}, onTour = () => {}, onSpeak = () => {}, onNotice = () => {} }) {
+  onTutor = () => {}, getTutor = () => null, onLooking = () => {}, onTour = () => {}, onSpeak = () => {}, onNotice = () => {} }) {
   const wins = new Map();                     // display id -> { win, ready, crashed }
   const placed = new Map();                   // item id -> display id, for items that don't name one
   let data = { version: -1, state: {} };
   let region = null, regionTimer = null, lastPress = 0;   // region: display id while Steve draws a box
-  let keysFor = null, keys = [], looking = false, touring = false, spoken = '';
+  let keysFor = null, keys = [], looking = false, touring = false, spoken = '', opened = null;
   let stopped = false, paused = false, abort = null, wake = null;
 
   const alive = e => !!e && !e.win.isDestroyed();
@@ -45,6 +45,7 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
     const stealth = !!getMode().stealth;
     const visible = items.filter(i => !HIDDEN_KINDS.has(i.kind) && (!stealth || i.asked || SHOWN_IN_STEALTH.has(i.kind)));
     follow(items, visible, stealth);
+    const tail = tutorTail(data.state?.tutor);
     for (const id of placed.keys()) if (!data.state[id]) placed.delete(id);
     for (const [id, e] of wins) {
       if (!alive(e) || !e.ready) continue;
@@ -52,14 +53,23 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
       const mine = visible.filter(i => displayFor(i) === id && !(region && (i.kind === 'teach' || i.kind === 'tour')));
       const area = screen.getAllDisplays().find(d => d.id === id);
       e.win.webContents.send('overlay:items', {
-        items: mine, region: drawing,
+        items: mine, region: drawing, tail: tail?.display === id ? tail : null,
         area: area ? [area.workArea.x - area.bounds.x, area.workArea.y - area.bounds.y, area.workArea.width, area.workArea.height] : undefined,
         origin: area ? { x: area.bounds.x, y: area.bounds.y } : { x: 0, y: 0 },
         inset: area ? { top: area.workArea.y - area.bounds.y, right: area.bounds.x + area.bounds.width - area.workArea.x - area.workArea.width } : { top: 0, right: 0 },
       });
-      if ((mine.length || drawing) && !capturing.length) { if (!e.win.isVisible()) e.win.showInactive(); } else hide(e);
+      if ((mine.length || drawing || tail?.display === id) && !capturing.length) { if (!e.win.isVisible()) e.win.showInactive(); } else hide(e);
     }
     for (const c of capturing) setTimeout(() => post('/api/overlay/event', { id: c.id, type: 'hidden' }).catch(() => {}), HIDE_PAINT_MS);
+  }
+  /** The tutor is its own window (electron/tutor). Here: open it when asked, and draw its tail to the target. */
+  function tutorTail(item) {
+    if (!item) return null;
+    if (item.open !== opened) { opened = item.open; onTutor({ lesson: item.lesson || undefined, frame: item.target?.frame }); }
+    const b = getTutor(), t = item.target?.frame;
+    if (!b || !t) return null;
+    const near = screen.getDisplayNearestPoint({ x: Math.round(t[0] + t[2] / 2), y: Math.round(t[1] + t[3] / 2) });
+    return { display: near.id, target: t, box: [b.x, b.y, b.width, b.height] };
   }
   /** Tell the rest of the app what the bubbles need: the eye, tour words, speech, keys. */
   function follow(items, visible, stealth) {
@@ -238,7 +248,11 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
       poll();
     },
     clear, explain,
-    refresh: paint,                           // stealth changed
+    refresh: paint,                           // stealth changed, or the tutor window did
+    /** Steve moved or closed the tutor: its tail goes. */
+    dropTail() { if (data.state.tutor) { delete data.state.tutor; paint(); event({ id: 'tutor', type: 'detached' }); } },
+    explaining: () => Object.values(data.state).some(i => i.kind === 'teach'),
+    openTutor: () => post('/api/tutor/open', {}),
     /** Emergency stop: down at once, and nothing comes back until resume(). */
     pause()  { paused = true; clear(); try { abort?.abort(); } catch { /* ignore */ } },
     resume() { paused = false; wake?.(); },

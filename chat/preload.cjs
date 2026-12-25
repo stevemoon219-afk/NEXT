@@ -5,6 +5,7 @@
  *   window.nextDesktop  HUD window
  *   window.nextNotch    notch island
  *   window.nextOverlay  bubbles
+ *   window.nextTutor    tutor window
  * Channels: docs/notch-stealth-contract.md §6.
  */
 const { contextBridge, ipcRenderer } = require('electron');
@@ -25,6 +26,7 @@ const shared = {
   onVoiceOwner:  on('voice:owner'),
   openHud:       () => ipcRenderer.send('hud:open'),
   closeHud:      () => ipcRenderer.send('hud:close'),
+  openTutor:     send('tutor:open-topic'),
 };
 
 contextBridge.exposeInMainWorld('nextDesktop', {
@@ -66,4 +68,14 @@ contextBridge.exposeInMainWorld('nextOverlay', {
   act:            send('overlay:action'),
   painted:        send('overlay:painted'),
   region:         send('overlay:region'),
+});
+
+contextBridge.exposeInMainWorld('nextTutor', {
+  ready:        () => ipcRenderer.invoke('tutor:ready'),
+  onOpen:       on('tutor:open'),
+  onQuiet:      on('tutor:quiet'),
+  onVoiceOwner: on('voice:owner'),
+  mic:          v => ipcRenderer.invoke('tutor:mic', { on: !!v }),
+  pin:          () => ipcRenderer.invoke('tutor:pin'),
+  hide:         () => ipcRenderer.send('tutor:hide'),
 });
