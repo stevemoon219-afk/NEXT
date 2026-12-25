@@ -50,7 +50,7 @@ function createTutor({ backendUrl, pageFile, preloadPath, userDataPath, onMic = 
       ...restore(state, areaOf(state)), minWidth: MIN.width, minHeight: MIN.height,
       title: 'NEXT Tutor', type: 'panel',
       show: false, frame: false, resizable: true, movable: true, minimizable: false, maximizable: false, fullscreenable: false,
-      skipTaskbar: true, roundedCorners: true, backgroundColor: '#0c101e',
+      skipTaskbar: true, roundedCorners: true, backgroundColor: '#050a18',
       webPreferences: { preload: preloadPath, contextIsolation: true, nodeIntegration: false },
     });
     if (state.pinned) win.setAlwaysOnTop(true, 'floating');

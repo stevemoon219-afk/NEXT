@@ -6,16 +6,33 @@ import Rich from './Rich.jsx';
 import { record } from '../notch/audio.js';
 import { can, current, forBoard, GRADES, KINDS, MODES, STEPS } from './logic.js';
 
-const Icon = ({ d }) => <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
+const Icon = ({ d, size = 17 }) => <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
 const CAP = 'M2 9l10-5 10 5-10 5L2 9zM6 11.5V16c3 2.7 9 2.7 12 0v-4.5M22 9v6', X = 'M6 6l12 12M18 6L6 18';
 const PIN = 'M9 4h6l-1 6 3 3H7l3-3-1-6zM12 13v7', BOARD = 'M4 5h16v11H4zM9 20l3-4 3 4', LOG = 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01';
 const MIC = 'M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3', CAM = 'M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z';
 const PEN = 'M4 20l1-4L16 5l3 3L8 19l-4 1zM14 7l3 3', HOME = 'M4 11l8-7 8 7M6 10v10h12V10';
+const SPARK = 'M8 3l1.4 3.6L13 8l-3.6 1.4L8 13l-1.4-3.6L3 8l3.6-1.4zM17 12l1.1 2.9L21 16l-2.9 1.1L17 20l-1.1-2.9L13 16l2.9-1.1z', BOLT = 'M13 3L5 13.5h6L10 21l8-10.5h-6z', PLAY = 'M7 4.5v15L19 12z';
+const LIMIT = 2000;                       // the longest topic the backend takes
 const WORKING = { plan: 'Planning the lesson…', calculate: 'Checking the numbers…', web_search: 'Looking for current sources…', code_execution: 'Running code…', bash_code_execution: 'Running code…', text_editor_code_execution: 'Writing code…' };
 const LAST = 'next-tutor-lesson', keep = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* private window */ } };
 const kept = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
 const day = d => d && new Date(`${d.slice(0, 10)}T12:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
 const offline = e => (e instanceof TypeError ? 'NEXT’s backend isn’t running. Your lesson is saved.' : e.message);
+
+// The blue waves behind everything. Drawn with gradients only: no shadows or blur.
+const Waves = () => (
+  <svg className="waves" viewBox="0 0 640 720" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="wave-top" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stopColor="#2f6bff" stopOpacity=".03" /><stop offset="1" stopColor="#2f6bff" stopOpacity=".38" /></linearGradient>
+      <radialGradient id="wave-air" gradientUnits="userSpaceOnUse" cx="680" cy="560" r="300"><stop offset="0" stopColor="#2456e8" stopOpacity=".26" /><stop offset="1" stopColor="#2456e8" stopOpacity="0" /></radialGradient>
+      <linearGradient id="wave-low" gradientUnits="userSpaceOnUse" x1="620" y1="540" x2="570" y2="690"><stop offset="0" stopColor="#2f6bff" stopOpacity=".38" /><stop offset="1" stopColor="#0a1a4a" stopOpacity=".1" /></linearGradient>
+      <linearGradient id="wave-edge" x1="0" x2="1"><stop offset="0" stopColor="#4f8cff" stopOpacity="0" /><stop offset="1" stopColor="#4f8cff" stopOpacity=".8" /></linearGradient>
+    </defs>
+    <path d="M0 0H182C150 50 95 82 0 88Z" fill="url(#wave-top)" />
+    <rect width="640" height="720" fill="url(#wave-air)" />
+    <path d="M210 720C420 680 480 580 640 540V720Z" fill="url(#wave-low)" />
+    <path d="M210 720C420 680 480 580 640 540" fill="none" stroke="url(#wave-edge)" vectorEffect="non-scaling-stroke" />
+  </svg>);
 
 function Claims({ claims = [] }) {
   const doubt = claims.filter(c => c.status === 'uncertain'), found = [...new Map(claims.filter(c => c.url).map(c => [c.url, c])).values()];
@@ -52,16 +69,21 @@ function Home({ onStart, onOpen, topic: first }) {
   const [sure, setSure] = useState(null), [note, setNote] = useState('');
   const load = useCallback(() => Promise.all([api.lessons().then(setList), api.learner().then(setKnown)]).then(() => setNote(''), e => setNote(offline(e))), []);
   useEffect(() => { load(); }, [load]);
-  const go = () => topic.trim() && onStart(topic.trim(), mode);
-  const open = list.filter(l => !l.ended);
+  const size = [...topic.trim()].length, ready = size > 0 && size <= LIMIT;
+  const go = () => ready && onStart(topic.trim(), mode);
+  const open = list.filter(l => !l.ended), fresh = !open.length && !known.due.length && !known.concepts.length;
   return (
     <main className="home">
-      <h1>What do you want to learn?</h1>
-      <textarea rows="2" autoFocus value={topic} aria-label="Topic" placeholder="The chain rule, or paste a problem" onChange={e => setTopic(e.target.value)}
+      <h1>What do you want to <em>learn?</em></h1>
+      <div className="topic">
+        <Icon d={SPARK} size={22} />
+        <textarea rows="2" autoFocus value={topic} aria-label="Topic" placeholder="The chain rule, or paste a problem" onChange={e => setTopic(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); go(); } }} />
+        <small className={size > LIMIT ? 'over' : ''}>{size} / {LIMIT}</small>
+      </div>
       <div className="row">
-        <select value={mode} aria-label="Teaching mode" onChange={e => setMode(e.target.value)}><option value="">NEXT picks the mode</option>{Object.entries(MODES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <button className="yes" disabled={!topic.trim()} onClick={go}>Start</button>
+        <label className="mode"><Icon d={BOLT} size={18} /><select value={mode} aria-label="Teaching mode" onChange={e => setMode(e.target.value)}><option value="">NEXT picks the mode</option>{Object.entries(MODES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+        <button className="yes start" disabled={!ready} onClick={go}><Icon d={PLAY} />Start</button>
       </div>
       {note && <p className="error" role="alert">{note}</p>}
       {known.due.length > 0 && <section><h2>Due for review</h2>{known.due.map(c => <button key={c.id} className="line" onClick={() => onStart(`Review: ${c.name}`, 'practice')}>{c.name}</button>)}</section>}
@@ -72,6 +94,12 @@ function Home({ onStart, onOpen, topic: first }) {
             {sure === c.id ? <button className="danger" onClick={() => api.forget(c.id).then(() => { setSure(null); load(); }, e => setNote(offline(e)))}>Delete for good</button>
               : <button className="quiet" onClick={() => setSure(c.id)} aria-label={`Delete the record of ${c.name}`}>Delete</button>}
           </div>))}</section>)}
+      {fresh && (
+        <div className="hello">
+          <svg viewBox="0 0 76 70" width="76" height="70" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M38 32C30 25 16 22 3 24V58C16 56 30 59 38 67C46 59 60 56 73 58V24C60 22 46 25 38 32V67M3 51C16 49 30 52 38 60C46 52 60 49 73 51M38 3V16M17 9l8 7M59 9l-8 7" /></svg>
+          <b>Ask anything, big or small.</b><p>Your personal tutor is here to help.</p>
+        </div>)}
     </main>
   );
 }
@@ -208,15 +236,17 @@ export default function Tutor({ bridge, app }) {
   };
   const { turn, answer } = lesson ? current(lesson) : {}, ok = lesson ? can(lesson) : {}, names = Object.keys(STEPS), at = names.indexOf(lesson?.step);
   return (
-    <div className={`tutor${app ? ' app' : ''}`}>
+    <div className={`tutor${app ? ' app' : ''}${lesson ? ' in-lesson' : ''}`}>
+      <Waves />
       <header>
         <div className="row">
-          <Icon d={CAP} /><b className="title">{lesson?.title || 'Tutor'}</b>
+          <Icon d={CAP} size={lesson ? 17 : 26} /><b className="title">{lesson?.title || 'Tutor'}</b>
           {lesson && !lesson.ended && <select value={lesson.mode} disabled={busy} aria-label="Teaching mode" onChange={e => act('mode', { mode: e.target.value })}>{Object.entries(MODES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}
           {lesson && <button className={`icon${log ? ' on' : ''}`} title="Full history" aria-label="Full history" aria-pressed={log} onClick={() => setLog(!log)}><Icon d={LOG} /></button>}
           {lesson && <button className="icon" title="Send to the whiteboard" aria-label="Send to the whiteboard" onClick={board}><Icon d={BOARD} /></button>}
           {lesson && <button className="icon" title="All lessons" aria-label="All lessons" onClick={() => { run.current?.abort(); run.current = null; setBusy(false); setLesson(null); setTopic(''); setNote(''); }}><Icon d={HOME} /></button>}
           {app && <button className={`icon${pinned ? ' on' : ''}`} title={pinned ? 'Stays on top' : 'Keep on top'} aria-label="Keep on top" aria-pressed={pinned} onClick={() => bridge.pin().then(setPinned)}><Icon d={PIN} /></button>}
+          {app && !lesson && <span className="split" />}
           {app ? <button className="icon" title="Close (Esc)" aria-label="Close" onClick={bridge.hide}><Icon d={X} /></button> : <a className="icon" href="/" title="Close" aria-label="Close"><Icon d={X} /></a>}
         </div>
         {lesson?.goal && <p className="goal"><Rich text={lesson.goal} /></p>}
