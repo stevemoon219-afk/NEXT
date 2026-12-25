@@ -84,7 +84,7 @@ echo "  │  3. Share → Add to Home Screen"
 echo "  └─────────────────────────────────────────────────────┘"
 echo ""
 echo "  Auth token (from .env):"
-grep NEXT_AUTH_TOKEN "$PROJ/backend/.env" | sed 's/NEXT_AUTH_TOKEN=/  /' | head -1
+grep "^NEXT_AUTH_TOKEN=" "$PROJ/backend/.env" | head -1 | sed -E "s/^NEXT_AUTH_TOKEN=.*(.{4})$/  ends in \1/"
 echo ""
 echo "  Run 'gosleep' to shut down and let the Mac sleep."
 echo ""

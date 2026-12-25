@@ -294,6 +294,7 @@ export function createEngine({ bridge, api, audio, timing = {} }) {
     bridge.onSummon(expand),
     bridge.onQuickHide(quickHide),
     bridge.onHudMirror(onMirror),
+    bridge.onNotice?.(n => { stop(); clearCard(); set({ confirm: null }); fail(String(n?.text || '')); }),
     bridge.onVoiceOwner(({ owner }) => {
       const lost = snap.owner === 'notch' && owner !== 'notch';
       set({ owner });

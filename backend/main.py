@@ -5,6 +5,7 @@ from fastapi.responses import StreamingResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import base64
+import hmac
 import re
 import io
 import subprocess
@@ -24,7 +25,9 @@ import scheduler as sched
 import research_agent as ra
 import news_pipeline as news
 import vault
+import approvals
 import commands
+import overlay
 from origin_guard import OriginGuard, DEV_ORIGINS
 
 load_dotenv()
@@ -38,19 +41,44 @@ CORS_ORIGINS   = ["*"] if "*" in _extra_origins else DEV_ORIGINS + _extra_origin
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
 # API paths that require Bearer token (when NEXT_AUTH_TOKEN is set).
-# Static assets, /health, and the WebSocket are exempt.
+# Static assets and /health are exempt. The WebSocket checks for itself.
 _AUTH_TOKEN  = os.getenv("NEXT_AUTH_TOKEN", "")
 _AUTH_PATHS  = ("/tts", "/config", "/modes", "/vault",
     "/chat", "/stt", "/upload", "/memory",
     "/schedule", "/news", "/research", "/screenshot", "/shutdown", "/api", "/agents",
 )
 
+# These show or control the Mac's screen, so they never answer another device.
+_LOCAL_ONLY  = ("/screenshot", "/api/explain", "/api/overlay", "/api/control/resume")
+# These need the token even when NEXT_AUTH_TOKEN was never set, which means: refused.
+_TOKEN_ALWAYS = ("/api/approvals", "/api/control")
+_LOCAL_HOSTS  = ("127.0.0.1", "::1", "localhost")
+
+
+def is_remote(request) -> bool:
+    """True for anything that didn't start on this Mac. Tailscale's proxy connects from
+    127.0.0.1, so its headers and the host name count too. Works for WebSockets as well."""
+    if not request.client or request.client.host not in _LOCAL_HOSTS:
+        return True
+    if "x-forwarded-for" in request.headers or "tailscale-user-login" in request.headers:
+        return True
+    return (request.url.hostname or "").lower().endswith(".ts.net")
+
+
+def token_ok(request) -> bool:
+    given = request.headers.get("Authorization", "")
+    return bool(_AUTH_TOKEN) and hmac.compare_digest(given.encode(), f"Bearer {_AUTH_TOKEN}".encode())
+
+
 class _AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
-        is_local = request.client and request.client.host in ("127.0.0.1", "::1", "localhost")
-        if not is_local and _AUTH_TOKEN and any(request.url.path.startswith(p) for p in _AUTH_PATHS):
-            header = request.headers.get("Authorization", "")
-            if header != f"Bearer {_AUTH_TOKEN}":
+        path = request.url.path
+        request.state.remote, request.state.token_ok = is_remote(request), token_ok(request)
+        if request.state.remote:
+            if path.startswith(_LOCAL_ONLY):
+                return JSONResponse({"error": "Only available on the Mac itself."}, status_code=403)
+            needs = path.startswith(_AUTH_PATHS) if _AUTH_TOKEN else path.startswith(_TOKEN_ALWAYS)
+            if needs and not request.state.token_ok:
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
         return await call_next(request)
 
@@ -68,6 +96,8 @@ app.add_middleware(_AuthMiddleware)
 # Added last, so it runs first.
 app.add_middleware(OriginGuard, api_paths=(*_AUTH_PATHS, "/health", "/ws"), extra_origins=_extra_origins)
 app.include_router(commands.router)      # /api/mode
+app.include_router(overlay.router)       # /api/overlay
+app.include_router(approvals.router)     # /api/approvals, /api/control
 
 db = MemoryDB()
 
@@ -132,18 +162,18 @@ def _history() -> list[dict]:
 
 
 @app.post("/chat")
-async def chat(req: ChatReq):
+async def chat(req: ChatReq, request: Request):
     """Non-streaming, tool-capable. Same shape as before: reply / tools / media."""
     if (done := commands.handle(req.message)):
         return done                      # instant command: no LLM, nothing saved
-    result = await agent.complete(req.message, req.all_screens(), _history(), req.intent)
+    result = await agent.complete(req.message, req.all_screens(), _history(), req.intent, request.state.remote)
     if result.get("reply"):
         db.save(req.message, result["reply"])
     return result
 
 
 @app.post("/chat/stream")
-async def chat_stream(req: ChatReq):
+async def chat_stream(req: ChatReq, request: Request):
     """SSE stream. Events: text | tool | media | done | error."""
     command = commands.handle(req.message)   # instant command: no LLM, nothing saved
     history = [] if command else _history()
@@ -155,7 +185,7 @@ async def chat_stream(req: ChatReq):
             return
         reply = ""
         try:
-            async for ev in agent.run(req.message, req.all_screens(), history, req.intent):
+            async for ev in agent.run(req.message, req.all_screens(), history, req.intent, request.state.remote):
                 if ev["type"] == "done":
                     reply = ev["reply"]
                 yield f"data: {json.dumps(ev)}\n\n"
@@ -183,11 +213,14 @@ def _display_count() -> int:
 def _capture_display(display_id: int) -> str | None:
     from PIL import Image
     path = f"/tmp/next_screen_{display_id}.png"
-    r = subprocess.run(["screencapture", "-x", "-t", "png", "-D", str(display_id), path],
-                        timeout=5, capture_output=True)
-    if r.returncode != 0:
-        return None
-    img = Image.open(path).convert("RGB")
+    try:
+        r = subprocess.run(["screencapture", "-x", "-t", "png", "-D", str(display_id), path],
+                            timeout=5, capture_output=True)
+        if r.returncode != 0:
+            return None
+        img = Image.open(path).convert("RGB")
+    finally:
+        Path(path).unlink(missing_ok=True)
     # Cap width at 1280px — keeps base64 well under Claude's 10 MB image limit
     if img.width > 1280:
         ratio = 1280 / img.width
@@ -198,7 +231,8 @@ def _capture_display(display_id: int) -> str | None:
 
 def _capture_all() -> list[str]:
     n = _display_count_cached()
-    return [img for d in range(1, n + 1) if (img := _capture_display(d))]
+    with overlay.hidden_for_capture():
+        return [img for d in range(1, n + 1) if (img := _capture_display(d))]
 
 _display_cache: dict = {"n": 0, "at": 0.0}
 
@@ -354,6 +388,9 @@ async def agent_status():
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     import asyncio
+    if is_remote(ws) and not token_ok(ws):
+        await ws.close(code=1008)
+        return
     await ws.accept()
     try:
         while True:

@@ -9,6 +9,7 @@ Extensions: any *.py in backend/tools_ext/ is imported at startup and can
 register its own tools with the same decorator — no edits here needed.
 """
 import asyncio
+import copy
 import importlib.util
 import inspect
 import json
@@ -20,7 +21,9 @@ from pathlib import Path
 
 import requests
 
+import approvals
 import config
+import policy
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
 OBSIDIAN_VAULT = Path(os.getenv(
@@ -72,6 +75,7 @@ def tool_specs(disabled: list[str] | None = None) -> list[dict]:
 
 
 async def execute(name: str, inputs: dict) -> str:
+    """The only way a tool runs. The policy gate decides first; the model can't skip it."""
     entry = REGISTRY.get(name)
     if not entry:
         return f"Unknown tool: {name}"
@@ -81,16 +85,94 @@ async def execute(name: str, inputs: dict) -> str:
         # Drop any keys the function does not accept (model may add extras)
         sig = inspect.signature(entry["fn"])
         accepts_any = any(p.kind == p.VAR_KEYWORD for p in sig.parameters.values())
-        kwargs = inputs if accepts_any else {k: v for k, v in (inputs or {}).items() if k in sig.parameters}
+        kwargs = {k: v for k, v in (inputs or {}).items() if accepts_any or k in sig.parameters}
+        kwargs = copy.deepcopy(kwargs)      # what Steve approves is exactly what runs
+        refusal = await _gate(name, kwargs)
+        if refusal:
+            return refusal
         if entry["async"]:
             out = await entry["fn"](**kwargs)
         else:
             out = await asyncio.to_thread(entry["fn"], **kwargs)
-        if isinstance(out, str) or getattr(out, "is_tool_image", False):
+        if getattr(out, "is_tool_image", False):
             return out                  # computer.ToolImage carries a screenshot back to the model
-        return json.dumps(out, ensure_ascii=False, default=str)
+        return _redact(out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str))
     except Exception as e:
-        return f"Tool error ({name}): {e}"
+        return _redact(f"Tool error ({name}): {e}")
+
+
+async def _gate(name: str, kwargs: dict) -> str | None:
+    """None if the tool may run now, otherwise the message the model gets instead."""
+    st = computer.current_state()
+    if st.halted:
+        return computer.STOPPED_TEXT
+    if (problem := await asyncio.to_thread(computer.preflight, name, st)):
+        return problem
+
+    look = lambda: asyncio.to_thread(policy.check, name, kwargs, st, computer.probe)
+    d = await look()
+    if name in ("run_shell", "run_applescript") and d.tier > policy.READ and not st.active and d.tier < policy.NEVER:
+        return f"Tool error: {computer.NEED_COUNT_TEXT}"
+    if d.tier == policy.NEVER:
+        approvals.log(name, kwargs, d, st.agent, "gate", "refused")
+        return f"Refused: {d.reason} Don't try another way; tell Steve and let him do it himself."
+    if d.tier < policy.ASK:
+        if d.tier > policy.READ:
+            approvals.log(name, kwargs, d, st.agent, "gate", "allowed")
+        return None
+
+    key = (name, json.dumps(kwargs, sort_keys=True, default=str))
+    if key in st.declined:
+        return "Steve already declined this exact action. Don't ask again or try it another way."
+    answer = await approvals.approvals.ask(name, d, st.agent, computer.COLORS.get(st.agent, "#FFFFFF"))
+    approvals.log(name, kwargs, d, st.agent, "steve", answer)
+    if answer == approvals.STOPPED or st.halted:
+        return computer.STOPPED_TEXT
+    if answer == approvals.DENY:
+        st.declined.add(key)
+        return "Steve declined. The action did not run. Don't try the same thing another way."
+    if answer != approvals.ALLOW:
+        return ("No answer from Steve within 2 minutes, so the action did not run. "
+                "Don't try the same thing another way. Tell him it's still waiting for his OK.")
+    if name in policy.TARGETED:             # up to 2 minutes have passed: is it still the same control?
+        now = await look()
+        if now.tier > d.tier or now.target != d.target:
+            return "Tool error: the screen changed while Steve was deciding, so nothing was done. Look again first."
+    return None
+
+
+_KEY_SHAPE = re.compile(r"sk-ant-[A-Za-z0-9_\-]{16,}")
+
+def _redact(text: str) -> str:
+    """Hide the values in backend/.env, whichever command printed them (`grep -r`, for one)."""
+    try:
+        lines = (Path(__file__).parent / ".env").read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        k, eq, v = line.partition("=")
+        v = v.strip().strip("'\"")
+        if eq and not k.lstrip().startswith("#") and len(v) >= 12 and v in text:
+            text = text.replace(v, "[hidden]")
+    return _KEY_SHAPE.sub("[hidden]", text)
+
+
+def run_child(args, timeout: float, shell: bool = False) -> subprocess.CompletedProcess:
+    """subprocess.run in its own process group, so the emergency stop can end it."""
+    began = approvals.stop.count
+    p = subprocess.Popen(args, shell=shell, text=True, start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        if not approvals.stop.track(p, began):
+            approvals.kill_group(p)
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        approvals.kill_group(p)
+        p.communicate()
+        raise
+    finally:
+        approvals.stop.forget(p)
+    return subprocess.CompletedProcess(args, p.returncode, out, err)
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -105,7 +187,7 @@ def get_system_prompt():
 
 @tool("update_system_prompt",
       "Overwrite your own base system prompt with new_text. Takes effect on your very next reply — "
-      "no restart needed. Always gate behind a CONFIRM: line first per the consequential-actions rule. "
+      "no restart needed. NEXT shows Steve the full text and asks him before it is written. "
       "new_text replaces the entire file, so include everything you want kept. "
       "Placeholders {{assistant_name}}, {{callsign}}, {{honorific}}, {{user_name}} are filled from config.",
       {"new_text": {"type": "string", "description": "The complete new system prompt text"}},
@@ -123,7 +205,7 @@ def get_config():
 
 @tool("update_config",
       "Change runtime configuration. Pass only the keys to change as a JSON object string; "
-      "a null value resets that key to its default. Applies on the next reply. Gate behind CONFIRM:. "
+      "a null value resets that key to its default. Applies on the next reply. NEXT asks Steve first. "
       "Known keys: model, effort (low|medium|high|xhigh|max), max_tokens, history_messages, "
       "assistant_name, callsign, honorific, user_name, server_web_tools, web_search_max_uses, "
       "disabled_tools (list), tts_engine (kokoro|edge), tts_voice, tts_speed, tts_edge_voice, whisper_model, memory_note, default_mode.",
@@ -205,7 +287,7 @@ def remember(fact: str):
 
 
 @tool("forget",
-      "Remove lines from long-term memory that contain the given text (case-insensitive). Gate behind CONFIRM:.",
+      "Remove lines from long-term memory that contain the given text (case-insensitive). NEXT asks Steve first.",
       {"text": {"type": "string"}}, ["text"])
 def forget(text: str):
     p = _obsidian_path(config.get().get("memory_note", "AI/memory.md"))
@@ -218,7 +300,10 @@ def forget(text: str):
 
 
 def memory_text() -> str:
-    p = _obsidian_path(config.get().get("memory_note", "AI/memory.md"))
+    try:
+        p = _obsidian_path(config.get().get("memory_note", "AI/memory.md"))
+    except ValueError:
+        return ""                       # a bad memory_note setting must not stop every reply
     if not p.exists():
         return ""
     return p.read_text(errors="replace")[:6000]
@@ -297,7 +382,7 @@ def search_image(topic: str):
 # ═════════════════════════════════════════════════════════════════════════════
 
 def _applescript(script: str) -> str:
-    res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=30)
+    res = run_child(["osascript", "-e", script], timeout=30)
     return res.stdout.strip() or res.stderr.strip() or "Done."
 
 
@@ -308,15 +393,13 @@ def run_applescript(script: str):
     return _applescript(script)
 
 
-_BLOCKED = ["rm -rf", "mkfs", "dd if=", ">>/etc", "sudo rm", "diskutil erase", "> /dev/"]
-
 @tool("run_shell",
-      "Run a non-destructive shell command to read system info or files.",
+      "Run a shell command. Plain read-only commands run at once; for anything that can change "
+      "something, NEXT shows Steve the exact command and asks him first. Call the tool directly: "
+      "don't ask for permission in text.",
       {"command": {"type": "string"}}, ["command"])
 def run_shell(command: str):
-    if any(b in command.lower() for b in _BLOCKED):
-        return f"Blocked: destructive command. Confirm explicitly before I proceed, {config.get()['honorific']}."
-    res = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=30)
+    res = run_child(command, timeout=30, shell=True)
     return (res.stdout + res.stderr).strip()[:4000]
 
 
@@ -390,10 +473,12 @@ def spotify(action: str = "play", query: str = ""):
 # ═════════════════════════════════════════════════════════════════════════════
 
 def _obsidian_path(rel: str) -> Path:
+    """Where a note lives. Raises ValueError for anything outside the vault, symlinks included."""
     rel = rel.strip().lstrip("/")
-    if "/" not in rel:
-        return OBSIDIAN_VAULT / _default_folder() / rel
-    return OBSIDIAN_VAULT / rel
+    p = OBSIDIAN_VAULT / (rel if "/" in rel else f"{_default_folder()}/{rel}")
+    if not p.resolve().is_relative_to(OBSIDIAN_VAULT.resolve()):
+        raise ValueError("That path is outside the Obsidian vault.")
+    return p
 
 
 def _obsidian_read(path: str) -> str:
@@ -472,7 +557,7 @@ def obsidian_search(query: str):
       "List notes in a folder of the Obsidian vault. Defaults to the configured folder.",
       {"folder": {"type": "string"}})
 def obsidian_list(folder: str = ""):
-    p = OBSIDIAN_VAULT / (folder or _default_folder()).strip("/")
+    p = _obsidian_path((folder or _default_folder()).strip("/") + "/")
     if not p.exists():
         return f"Folder not found: {folder}"
     items = [c.name + ("/" if c.is_dir() else "") for c in sorted(p.iterdir()) if not c.name.startswith(".")]

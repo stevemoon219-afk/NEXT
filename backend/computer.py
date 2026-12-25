@@ -25,8 +25,11 @@ import re
 import subprocess
 import threading
 import time
+from pathlib import Path
 
-from tools import tool
+import approvals
+import overlay
+from tools import run_child, tool
 
 MAX_AGENTS  = 4
 COLORS      = {1: "#FFFFFF", 2: "#FFD60A", 3: "#30D158", 4: "#FF375F"}
@@ -56,15 +59,26 @@ class ToolImage:
 # ── Per-request state ─────────────────────────────────────────────────────────
 
 class RunState:
-    def __init__(self, user_text: str = "", agent: int = 1, count: int | None = None):
+    def __init__(self, user_text: str = "", agent: int = 1, count: int | None = None,
+                 remote: bool = False, stop_count: int | None = None):
         self.user_text = user_text or ""
         self.agent     = agent          # which agent this loop is (1 leads)
         self.count     = count          # agents Steve asked for; None until set_agents
         self.started   = False          # cursor shown
+        self.remote    = remote         # asked for from another device: every tier goes up by one
+        self.declined: set = set()      # exact actions Steve said no to in this run
+        stop = approvals.stop
+        # A phone can't lift an emergency stop, so its run starts out halted.
+        self.stop_count = stop_count if stop_count is not None else -1 if remote and stop.stopped else stop.count
 
     @property
     def active(self) -> bool:
         return self.count is not None
+
+    @property
+    def halted(self) -> bool:
+        """True once the emergency stop has been pressed after this run began. Never goes back."""
+        return self.stop_count != approvals.stop.count
 
     def finish(self):
         cursors.hide(self.agent)
@@ -74,13 +88,14 @@ class RunState:
 CURRENT: contextvars.ContextVar[RunState | None] = contextvars.ContextVar("next_computer_run", default=None)
 
 
-def begin_run(user_text: str, agent: int = 1, count: int | None = None) -> RunState:
-    st = RunState(user_text, agent, count)
+def begin_run(user_text: str, agent: int = 1, count: int | None = None, remote: bool = False,
+              stop_count: int | None = None) -> RunState:
+    st = RunState(user_text, agent, count, remote, stop_count)
     CURRENT.set(st)
     return st
 
 
-def _state() -> RunState:
+def current_state() -> RunState:
     st = CURRENT.get()
     if st is None:                      # called outside agent.run (tests, scripts)
         st = begin_run("")
@@ -101,11 +116,20 @@ class ControlError(Exception):
     pass
 
 
+NEED_COUNT_TEXT = ("No agent count yet. Ask Steve \"How many agents?\" and wait for his answer, "
+                   "then call set_agents with that number.")
+STOPPED_TEXT    = "Steve pressed the emergency stop. This action was not completed. Stop now and wait for a new request from him."
+
+
+def _check_stop():
+    if current_state().halted:
+        raise ControlError(STOPPED_TEXT)
+
+
 def _need_count():
-    st = _state()
+    st = current_state()
     if not st.active:
-        raise ControlError("No agent count yet. Ask Steve \"How many agents?\" and wait for his answer, "
-                           "then call set_agents with that number.")
+        raise ControlError(NEED_COUNT_TEXT)
     return st
 
 
@@ -186,6 +210,7 @@ class Mouse:
         end = time.monotonic() + wait
         with self.cv:
             while self.owner not in (None, agent) and time.monotonic() - self.last < LEASE_IDLE:
+                _check_stop()
                 left = end - time.monotonic()
                 if left <= 0:
                     raise ControlError(f"Agent {self.owner} is using the mouse and keyboard. "
@@ -207,6 +232,14 @@ class Mouse:
 
 
 mouse = Mouse()
+
+
+def _on_stop():
+    for n in range(1, MAX_AGENTS + 1):
+        mouse.release(n)
+        cursors.hide(n)
+
+approvals.stop.hooks.append(_on_stop)
 
 
 # ── macOS plumbing (Quartz via PyObjC) ────────────────────────────────────────
@@ -282,6 +315,7 @@ def _glide(agent: int, x: float, y: float, drag: bool = False):
     steps = 12
     kind = Q.kCGEventLeftMouseDragged if drag else Q.kCGEventMouseMoved
     for i in range(1, steps + 1):
+        _check_stop()
         t = i / steps
         t = 1 - (1 - t) ** 3                       # ease out
         px, py = x0 + (x - x0) * t, y0 + (y - y0) * t
@@ -289,13 +323,22 @@ def _glide(agent: int, x: float, y: float, drag: bool = False):
         time.sleep(MOVE_TIME / steps)
 
 
+def _no_open_question():
+    """While Steve is being asked something, no agent may click: it could land on “Allow once”."""
+    _check_stop()
+    if approvals.approvals.waiting():
+        raise ControlError("Steve is being asked to approve something. Wait for his answer before clicking.")
+
+
 def _click_at(x: float, y: float, button: str = "left", count: int = 1):
     Q = _q()
+    _no_open_question()
     if button == "right":
         down, up, btn = Q.kCGEventRightMouseDown, Q.kCGEventRightMouseUp, Q.kCGMouseButtonRight
     else:
         down, up, btn = Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp, Q.kCGMouseButtonLeft
     for n in range(1, count + 1):
+        _check_stop()
         for kind in (down, up):
             ev = Q.CGEventCreateMouseEvent(None, kind, (x, y), btn)
             Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventClickState, n)
@@ -337,6 +380,7 @@ def parse_combo(combo: str) -> tuple[int, list[str]]:
 def _press(combo: str):
     Q = _q()
     code, mods = parse_combo(combo)
+    _check_stop()
     flags = 0
     for m in mods:
         flags |= getattr(Q, f"kCGEventFlagMask{m}")
@@ -350,6 +394,7 @@ def _press(combo: str):
 def _type(text: str):
     Q = _q()
     for i in range(0, len(text), 16):
+        _check_stop()
         chunk = text[i:i + 16]
         for down in (True, False):
             ev = Q.CGEventCreateKeyboardEvent(None, 0, down)
@@ -359,8 +404,7 @@ def _type(text: str):
 
 
 def _osa_js(script: str, *args: str, timeout: int = 20) -> str:
-    r = subprocess.run(["osascript", "-l", "JavaScript", "-e", script, *args],
-                       capture_output=True, text=True, timeout=timeout)
+    r = run_child(["osascript", "-l", "JavaScript", "-e", script, *args], timeout=timeout)
     if r.returncode != 0:
         raise ControlError((r.stderr or "AppleScript failed.").strip()[:300])
     return r.stdout.strip()
@@ -400,6 +444,117 @@ def frontmost() -> dict:
     return info
 
 
+# ── What the policy gate needs to know about the screen ───────────────────────
+
+_PRESSABLE = {"AXButton", "AXMenuItem", "AXMenuBarItem", "AXMenuButton", "AXPopUpButton", "AXLink",
+              "AXCheckBox", "AXRadioButton", "AXCell", "AXRow", "AXDockItem"}
+
+
+class Probe:
+    """Reads the accessibility tree. Unknown is None, never a guess, so the gate can ask."""
+
+    @staticmethod
+    def _get(el, name):
+        import ApplicationServices as AS
+        err, v = AS.AXUIElementCopyAttributeValue(el, name, None)
+        return v if err == 0 else None
+
+    @staticmethod
+    def _system():
+        import ApplicationServices as AS
+        el = AS.AXUIElementCreateSystemWide()
+        AS.AXUIElementSetMessagingTimeout(el, 1.0)
+        return el
+
+    def _names(self, el) -> list[str]:
+        out = [self._get(el, a) for a in ("AXTitle", "AXDescription", "AXHelp")]
+        if self._get(el, "AXRole") == "AXStaticText":
+            out.append(self._get(el, "AXValue"))
+        return [str(v).strip()[:80] for v in out if isinstance(v, str) and v.strip()]
+
+    def label_at(self, x, y) -> tuple[str | None, str, str]:
+        """(label, role, app) of the control under a screenshot pixel. label is None if unknown."""
+        app = self.front_app()
+        try:
+            import ApplicationServices as AS
+            px, py = to_points(float(x), float(y))
+            err, el = AS.AXUIElementCopyElementAtPosition(self._system(), px, py, None)
+            if err != 0 or el is None:
+                return None, "", app
+            err, pid = AS.AXUIElementGetPid(el, None)
+            app = self._app_name(pid) if err == 0 else app
+            names, role = self._names(el), str(self._get(el, "AXRole") or "")
+            node = el
+            for _ in range(5):                  # the text or icon inside a button: read the button too
+                r = str(self._get(node, "AXRole") or "")
+                if r in _PRESSABLE:
+                    role = r
+                    names += self._names(node)
+                    for kid in list(self._get(node, "AXChildren") or [])[:6]:
+                        names += self._names(kid)
+                    break
+                node = self._get(node, "AXParent")
+                if node is None:
+                    break
+            return " ".join(dict.fromkeys(names))[:160], role, app
+        except Exception:
+            return None, "", app
+
+    @staticmethod
+    def _app_name(pid) -> str:
+        import AppKit
+        a = AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+        return f"{a.localizedName()} ({a.bundleIdentifier()})" if a else ""
+
+    def front_app(self) -> str:
+        """Name and bundle ID: the name may be in Korean, the ID never is."""
+        # NSWorkspace's answer goes stale in a process without a run loop, so ask Accessibility,
+        # then the window list (front to back).
+        try:
+            Q = _q()
+            wins = Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly
+                                                | Q.kCGWindowListExcludeDesktopElements, Q.kCGNullWindowID) or []
+            app = self._get(self._system(), "AXFocusedApplication")
+            if app is not None:
+                import ApplicationServices as AS
+                err, pid = AS.AXUIElementGetPid(app, None)
+                if err == 0:
+                    return self._app_name(pid)
+            return next((self._app_name(w["kCGWindowOwnerPID"]) for w in wins if w.get("kCGWindowLayer") == 0), "")
+        except Exception:
+            return ""
+
+    def focused_role(self) -> str | None:
+        try:
+            el = self._get(self._system(), "AXFocusedUIElement")
+            return str(self._get(el, "AXRole") or "") or None if el is not None else None
+        except Exception:
+            return None
+
+    def vault_path(self, rel: str) -> Path | None:
+        import tools
+        try:
+            return tools._obsidian_path(rel)
+        except ValueError:
+            return None
+
+
+probe = Probe()
+
+_NEEDS_COUNT = {"click", "drag", "scroll", "move_mouse", "type_text", "press_key", "press_element",
+                "screenshot", "ui_elements"}
+
+def preflight(name: str, st: RunState) -> str | None:
+    """Reasons a screen tool can't work at all, so Steve isn't asked to approve it for nothing."""
+    if name not in _NEEDS_COUNT:
+        return None
+    if not st.active:
+        return f"Tool error: {NEED_COUNT_TEXT}"
+    if name not in ("screenshot", "ui_elements"):
+        return _guard(lambda: _need("accessibility"))
+    return None
+
+
 # ── Helpers shared by the screen tools ────────────────────────────────────────
 
 def _screen_action(fn):
@@ -431,7 +586,7 @@ def _guard(fn):
       "run until this is set. Agent 1 is you and leads.",
       {"count": {"type": "integer", "minimum": 1, "maximum": MAX_AGENTS}}, ["count"])
 def set_agents(count: int):
-    st = _state()
+    st = current_state()
     if st.agent != 1:
         return "Tool error: only Agent 1 sets the agent count."
     try:
@@ -463,10 +618,14 @@ def screenshot():
         _start_cursor(st)
         from PIL import Image
         path = f"/tmp/next_control_{st.agent}.png"
-        r = subprocess.run(["screencapture", "-x", "-m", "-t", "png", path], capture_output=True, timeout=10)
-        if r.returncode != 0:
-            raise ControlError("screencapture failed: " + r.stderr.decode(errors="replace")[:200])
-        img = Image.open(path).convert("RGB")
+        try:
+            with overlay.hidden_for_capture():
+                r = subprocess.run(["screencapture", "-x", "-m", "-t", "png", path], capture_output=True, timeout=10)
+            if r.returncode != 0:
+                raise ControlError("screencapture failed: " + r.stderr.decode(errors="replace")[:200])
+            img = Image.open(path).convert("RGB")
+        finally:
+            Path(path).unlink(missing_ok=True)
         w_pt, h_pt = screen_points()
         w = int(min(w_pt, SHOT_MAX_W))
         h = int(round(h_pt * w / w_pt))
@@ -519,10 +678,16 @@ def drag(x1: float, y1: float, x2: float, y2: float):
         ax, ay = to_points(float(x1), float(y1))
         bx, by = to_points(float(x2), float(y2))
         _glide(st.agent, ax, ay)
+        _no_open_question()
         _post(Q.CGEventCreateMouseEvent(None, Q.kCGEventLeftMouseDown, (ax, ay), Q.kCGMouseButtonLeft))
-        time.sleep(0.05)
-        _glide(st.agent, bx, by, drag=True)
-        _post(Q.CGEventCreateMouseEvent(None, Q.kCGEventLeftMouseUp, (bx, by), Q.kCGMouseButtonLeft))
+        try:
+            time.sleep(0.05)
+            _glide(st.agent, bx, by, drag=True)
+        except ControlError:                # stopped halfway: put it back, and never leave the button down
+            bx, by = ax, ay
+            raise
+        finally:
+            _post(Q.CGEventCreateMouseEvent(None, Q.kCGEventLeftMouseUp, (bx, by), Q.kCGMouseButtonLeft))
         return f"Agent {st.agent} dragged to ({x2:.0f}, {y2:.0f})."
     return _guard(lambda: _screen_action(act))
 
@@ -657,6 +822,7 @@ def press_element(name: str, role: str = "", app: str = ""):
             (x, y), (w, h) = found["pos"], found["size"]
             cursors.move(st.agent, x + w / 2, y + h / 2)
             time.sleep(MOVE_TIME)
+        _check_stop()
         _osa_js(_DO_PRESS, app or "", name, role or "", timeout=25)
         return f"Agent {st.agent} pressed \"{name}\". Verify the result."
     return _guard(lambda: _screen_action(act))
@@ -665,7 +831,7 @@ def press_element(name: str, role: str = "", app: str = ""):
 @tool("control_status",
       "Check computer control: agent count, who holds the mouse, and macOS permissions.")
 def control_status():
-    st = _state()
+    st = current_state()
     p = permissions()
     fmt = lambda v: "allowed" if v else ("not allowed" if v is False else "unknown")
     return (f"You are Agent {st.agent}. Agents: {st.count or 'not set'}. "
@@ -684,7 +850,7 @@ def control_status():
                  "required": ["agent", "task"]}}},
       ["tasks"])
 async def run_agents(tasks: list):
-    st = _state()
+    st = current_state()
     if st.agent != 1:
         return "Tool error: only Agent 1 can hand out tasks."
     if not st.active:
@@ -707,7 +873,7 @@ async def run_agents(tasks: list):
     mouse.release(1)             # Agent 1 waits, so it lets go of the mouse
 
     async def one(n: int, task: str) -> str:
-        sub = begin_run("", agent=n, count=st.count)
+        sub = begin_run("", agent=n, count=st.count, remote=st.remote, stop_count=st.stop_count)
         try:
             return await A.run_worker(n, st.count, task)
         except Exception as e:

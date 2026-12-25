@@ -10,7 +10,7 @@ function setup(t, over = {}) {
   const sub = n => cb => { on[n] = cb; return () => {}; };
   const bridge = {
     onMode: sub('mode'), onSettings: sub('settings'), onSummon: sub('summon'), onQuickHide: sub('hide'),
-    onHudMirror: sub('mirror'), onVoiceOwner: sub('owner'),
+    onHudMirror: sub('mirror'), onNotice: sub('notice'), onVoiceOwner: sub('owner'),
     getMode: async () => ({ stealth: !!over.stealth, handsFree: false }), getVoiceOwner: async () => ({ owner: over.owner || 'notch' }),
     setFocus: v => log.push(`focus:${v}`), setInteractive() {}, reportActivity: a => log.push(`act:${a.state}`),
     setStealth: async v => { log.push(`main:${v}`); },
@@ -140,4 +140,12 @@ test('the widget says the backend is down and recovers', async t => {
   assert.match(x.s().notice, /isn't running/);
   up = true; await tick(40);
   assert.equal(x.s().notice, ''); assert.equal(x.s().turns[0].content, 'old');
+});
+test('the emergency stop ends the exchange and says so', async t => {
+  const d = deferred(), x = setup(t, { api: { chat: () => d.promise } });
+  const p = x.e.send('hello'); await tick();
+  x.on.notice({ text: 'Everything stopped.' });
+  d.resolve({ type: 'done', reply: 'late' }); await p;
+  assert.equal(x.s().state, 'idle'); assert.equal(x.s().notice, 'Everything stopped.');
+  assert.equal(x.s().answer, ''); assert.deepEqual(x.spoke(), []);
 });

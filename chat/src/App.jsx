@@ -3,6 +3,7 @@ import { useChat }            from './hooks/useChat.js';
 import { useTTS }             from './hooks/useTTS.js';
 import { useHealth }          from './hooks/useHealth.js';
 import MessageList            from './components/MessageList.jsx';
+import Approvals              from './components/Approvals.jsx';
 import InputBar               from './components/InputBar.jsx';
 import Sidebar                from './components/Sidebar.jsx';
 import SettingsModal          from './components/SettingsModal.jsx';
@@ -179,6 +180,8 @@ export default function App() {
           onConfirm={() => handleConfirm(true)}
           onCancel={()  => handleConfirm(false)}
         />
+
+        <Approvals active={streaming} />
 
         {/* ── Input ── */}
         <InputBar

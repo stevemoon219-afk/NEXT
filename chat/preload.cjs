@@ -4,6 +4,7 @@
  * Exposes small, explicit APIs; no raw ipcRenderer leaks.
  *   window.nextDesktop  HUD window
  *   window.nextNotch    notch island
+ *   window.nextOverlay  bubbles
  * Channels: docs/notch-stealth-contract.md §6.
  */
 const { contextBridge, ipcRenderer } = require('electron');
@@ -48,7 +49,16 @@ contextBridge.exposeInMainWorld('nextNotch', {
   onSummon:       on('notch:summon'),
   onQuickHide:    on('notch:quick-hide'),
   onHudMirror:    on('hud:mirror'),
+  onNotice:       on('notch:notice'),
   setInteractive: v => ipcRenderer.send('notch:interactive', { interactive: !!v }),
   setFocus:       v => ipcRenderer.send('notch:focusable', { focus: !!v }),
   reportActivity: send('notch:activity'),
+});
+
+contextBridge.exposeInMainWorld('nextOverlay', {
+  ready:          () => ipcRenderer.invoke('overlay:ready'),
+  onItems:        on('overlay:items'),
+  onFailed:       on('overlay:failed'),
+  setInteractive: v => ipcRenderer.send('overlay:interactive', { interactive: !!v }),
+  act:            send('overlay:action'),
 });

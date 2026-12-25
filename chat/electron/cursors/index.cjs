@@ -49,7 +49,7 @@ const PAGE_URL = 'data:text/html;charset=utf-8,' + encodeURIComponent(PAGE);
 function createCursors({ backendUrl }) {
   const wins = new Map();          // display id -> { win, display, ready }
   let data = { version: -1, cursors: {} };
-  let stopped = false;
+  let stopped = false, paused = false;
   let abort = null;
 
   function onDisplay(d, c) {
@@ -111,6 +111,7 @@ function createCursors({ backendUrl }) {
 
   async function poll() {
     while (!stopped) {
+      if (paused) { await sleep(100); continue; }
       try {
         abort = new AbortController();
         const timer = setTimeout(() => abort.abort(), 30000);
@@ -118,14 +119,14 @@ function createCursors({ backendUrl }) {
         clearTimeout(timer);
         if (!r.ok) { await sleep(RETRY_MS); continue; }
         const next = await r.json();
-        if (next.version !== data.version) { data = next; paint(); }
+        if (!paused && next.version !== data.version) { data = next; paint(); }
       } catch {
         // Backend down: hide any cursors that were showing, then retry.
         if (Object.values(data.cursors || {}).some(c => c.visible)) {
           data = { version: -1, cursors: {} };
           for (const e of wins.values()) if (!e.win.isDestroyed()) e.win.hide();
         }
-        if (!stopped) await sleep(RETRY_MS);
+        if (!stopped && !paused) await sleep(RETRY_MS);
       }
     }
   }
@@ -136,6 +137,14 @@ function createCursors({ backendUrl }) {
       for (const ev of DISPLAY_EVENTS) screen.on(ev, syncDisplays);
       poll();
     },
+    /** Emergency stop: every arrow off the screen at once, none back until resume(). */
+    pause() {
+      paused = true;
+      data = { version: -1, cursors: {} };
+      for (const e of wins.values()) if (!e.win.isDestroyed()) e.win.hide();
+      try { abort?.abort(); } catch { /* ignore */ }
+    },
+    resume() { paused = false; },
     destroy() {
       stopped = true;
       try { abort?.abort(); } catch { /* ignore */ }

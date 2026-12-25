@@ -510,6 +510,15 @@ body { background: var(--bg); }
   line-height:   1.5;
   margin-bottom: 14px;
 }
+.approval-text {
+  max-height:    140px;
+  overflow:      auto;
+  white-space:   pre-wrap;
+  overflow-wrap: anywhere;
+  font:          13px/1.45 var(--font-mono);
+  color:         var(--text);
+  margin:        0 0 10px;
+}
 .confirm-btns {
   display: flex;
   gap:     8px;

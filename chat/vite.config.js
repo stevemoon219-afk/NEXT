@@ -22,6 +22,6 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
-    rollupOptions: { input: ['index.html', 'notch.html'] },   // phone chat + notch island
+    rollupOptions: { input: ['index.html', 'notch.html', 'overlay.html'] },   // phone chat, notch island, bubbles
   },
 });

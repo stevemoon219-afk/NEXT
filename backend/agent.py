@@ -18,6 +18,7 @@ from datetime import datetime
 
 import anthropic
 
+import approvals
 import config
 import tools as T
 import computer as C
@@ -32,6 +33,7 @@ def _async_client():
 
 _PLACEHOLDERS = ("assistant_name", "callsign", "honorific", "user_name")
 CONTROL_PROMPT_PATH = T.SYSTEM_PROMPT_PATH.parent / "prompts" / "computer_control.md"
+STOPPED             = "Everything stopped."
 KEEP_SCREENSHOTS    = 3      # older screenshots in the loop are replaced by a note, to save tokens
 
 
@@ -145,8 +147,11 @@ def _round_limit(st: dict, cfg: dict, ctl) -> int:
     return st["max_rounds"]
 
 
-async def run(message: str, screens: list[str], history: list[dict], intent: str = "normal"):
-    ctl = C.begin_run(message)
+async def run(message: str, screens: list[str], history: list[dict], intent: str = "normal",
+              remote: bool = False):
+    if not remote:
+        approvals.stop.resume()         # a new request from Steve at the Mac lifts an emergency stop
+    ctl = C.begin_run(message, remote=remote)
     try:
         async for ev in _run(message, screens, history, intent, ctl):
             yield ev
@@ -170,12 +175,17 @@ async def _run(message: str, screens: list[str], history: list[dict], intent: st
 
     while True:
         rounds += 1
+        if ctl.halted:
+            yield {"type": "error", "error": STOPPED}
+            return
         if rounds > _round_limit(st, cfg, ctl):
             yield {"type": "error", "error": f"Tool loop exceeded {_round_limit(st, cfg, ctl)} rounds."}
             break
         try:
             async with _async_client().messages.stream(**_request_kwargs(cfg, intent, messages)) as stream:
                 async for event in stream:
+                    if ctl.halted:
+                        break
                     if event.type == "content_block_delta" and event.delta.type == "text_delta":
                         full_text += event.delta.text
                         yield {"type": "text", "text": event.delta.text}
@@ -186,6 +196,8 @@ async def _run(message: str, screens: list[str], history: list[dict], intent: st
                         thinking += "\n"
                     elif event.type == "content_block_start" and event.content_block.type == "server_tool_use":
                         yield {"type": "tool", "tool": event.content_block.name, "input": "", "out": "(server-side)"}
+                if ctl.halted:
+                    continue
                 response = await stream.get_final_message()
         except anthropic.APIStatusError as e:
             yield {"type": "error", "error": f"API error {e.status_code}: {e.message}"}
@@ -233,10 +245,11 @@ async def _run(message: str, screens: list[str], history: list[dict], intent: st
            "thinking": thinking.strip(), "model": st["model"], "effort": st["effort"]}
 
 
-async def complete(message: str, screens: list[str], history: list[dict], intent: str = "normal") -> dict:
+async def complete(message: str, screens: list[str], history: list[dict], intent: str = "normal",
+                   remote: bool = False) -> dict:
     """Non-streaming convenience: drain run() and return the final dict."""
     final = {"reply": "", "tools": [], "media": None, "thinking": ""}
-    async for ev in run(message, screens, history, intent):
+    async for ev in run(message, screens, history, intent, remote):
         if ev["type"] == "done":
             final = {k: ev[k] for k in ("reply", "tools", "media", "thinking", "model", "effort")}
         elif ev["type"] == "error":
@@ -247,8 +260,8 @@ async def complete(message: str, screens: list[str], history: list[dict], intent
 
 WORKER_PREFACE = """You are Agent {n} of {count}, working for Agent 1 on Steve's Mac. Agent 1 gave you one task.
 Do only that task, then reply with a short report of what you did and what you saw, including anything
-that failed. You can't ask Steve anything: if the task needs his input, a password or an action that
-needs his approval, stop and say so in your report. Only one agent can hold the mouse and keyboard;
+that failed. You can't ask Steve questions: if the task needs his input or a password, stop and say so in
+your report. If an action needs his OK, call the tool; NEXT asks him and names you. Only one agent can hold the mouse and keyboard;
 if a tool says another agent has it, work in the background (shell, AppleScript) or try again later.
 Never touch a file or window another agent is working on."""
 
@@ -262,6 +275,8 @@ async def run_worker(n: int, count: int, task: str) -> str:
     limit = max(st["max_rounds"], int(cfg.get("computer_max_rounds", 40)))
     text = ""
     for _ in range(limit):
+        if C.current_state().halted:
+            return (text + "\n" if text else "") + STOPPED
         response = await _async_client().messages.create(
             **_request_kwargs(cfg, "normal", messages, system=system, extra_disabled=C.WORKER_ONLY_TOOLS_OFF))
         text = "".join(b.text for b in response.content if b.type == "text").strip() or text

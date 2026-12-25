@@ -1,0 +1,45 @@
+/* Look: frontend/src/theme.js. Sizes: docs/overlay-spec.md section 5. */
+html, body, #root { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+body { font: 15px/1.4 'Inter', 'SF Pro Text', -apple-system, sans-serif; color: rgba(235, 240, 252, .92); -webkit-user-select: none; user-select: none; cursor: default; }
+main { position: absolute; display: flex; flex-direction: column; gap: 12px; }
+
+.bubble {
+  --edge: var(--agent, #fff);
+  box-sizing: border-box; width: 360px; padding: 14px 16px;
+  background: rgba(12, 16, 30, .94); border: 1px solid rgba(255, 255, 255, .09); border-left: 3px solid var(--edge);
+  border-radius: 14px; animation: in 140ms ease-out;
+}
+@keyframes in { from { opacity: 0; transform: translateY(-6px); } }
+
+header { display: flex; align-items: center; gap: 7px; font-size: 13px; color: rgba(202, 213, 242, .8); }
+header svg { fill: none; stroke: var(--edge); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.word { font-weight: 600; color: rgba(235, 240, 252, .92); }
+.high .word { color: #ff8a95; }
+.high header svg { stroke: #ff5d6c; }
+.time { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+h1 { margin: 8px 0 6px; font-size: 15px; font-weight: 600; }
+pre {
+  margin: 0; padding: 8px 10px; max-height: 108px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: 13px/1.45 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace;
+  background: rgba(255, 255, 255, .05); border-radius: 8px;
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .3) transparent;
+}
+p { margin: 8px 0 0; font-size: 13px; color: rgba(202, 213, 242, .8); }
+.more { color: #ffb547; }
+.error { color: #ff8a95; }
+
+footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+button {
+  font: 600 13px/1 inherit; font-family: inherit; color: rgba(235, 240, 252, .92); padding: 9px 14px; border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, .14); background: rgba(255, 255, 255, .06);
+}
+button:hover:not(:disabled) { background: rgba(255, 255, 255, .13); }
+button.yes { background: #2f6be0; border-color: transparent; color: #fff; }
+button.yes:hover:not(:disabled) { background: #3a78f2; }
+.high button.yes { background: #c4303f; }
+.high button.yes:hover:not(:disabled) { background: #d63a4a; }
+button:disabled { opacity: .5; }
+
+@media (prefers-reduced-motion: reduce) { .bubble { animation: none; } }
+@media (prefers-reduced-transparency: reduce) { .bubble { background: #0c101e; } }

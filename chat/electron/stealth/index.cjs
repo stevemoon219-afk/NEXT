@@ -14,7 +14,7 @@ const { createTray }      = require('./tray.cjs');
 
 function createStealth({
   userDataPath, backendUrl, iconDir, broadcast = () => {},
-  onSummon = () => {}, onQuickHide = () => {}, onOpenHud = () => {},
+  onSummon = () => {}, onQuickHide = () => {}, onOpenHud = () => {}, onStop = () => {},
   getExtraMenuItems = () => [],
 }) {
   const settings  = createSettings(userDataPath);
@@ -38,7 +38,7 @@ function createStealth({
       const s = settings.get();
       return {
         ...get(),
-        hotkeys: { stealth: s.hotkeyStealth, summon: s.hotkeySummon, quickHide: s.hotkeyQuickHide, listen: s.hotkeyListen },
+        hotkeys: { stealth: s.hotkeyStealth, summon: s.hotkeySummon, quickHide: s.hotkeyQuickHide, listen: s.hotkeyListen, stop: s.hotkeyStop },
         failed: shortcuts.failed(),
         extras: getExtraMenuItems() || [],
       };
@@ -49,6 +49,7 @@ function createStealth({
       quickHide: () => onQuickHide(),
       summon:    () => onSummon(),
       openHud:   () => onOpenHud(),
+      stop:      () => onStop(),
       quit:      () => app.quit(),
     },
   });
@@ -88,6 +89,7 @@ function createStealth({
       ipcMain.handle('mode:set', (_e, payload) => set(payload?.stealth, 'renderer'));
       const s = settings.get();
       shortcuts.register([
+        { label: 'Stop Everything', accelerator: s.hotkeyStop, run: () => onStop() },
         { label: 'Stealth',    accelerator: s.hotkeyStealth,   run: () => set('toggle', 'hotkey') },
         { label: 'Ask NEXT',   accelerator: s.hotkeySummon,    run: () => onSummon() },
         { label: 'Always Listening', accelerator: s.hotkeyListen, run: () => setHandsFree(!settings.get().handsFree) },

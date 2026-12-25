@@ -7,6 +7,7 @@
  *   Panel  — the desktop HUD. Opens only when asked for: "Open NEXT" in the menu-bar menu,
  *            the global hotkey, or the typed/spoken command. Never at launch or on a tray click.
  *   Full   — the original full-size window, reachable from the tray menu.
+ *   Overlay — bubbles that ask Steve before NEXT acts, and the emergency stop (electron/overlay).
  *   Cursors — click-through overlay drawing each working agent's arrow (electron/cursors).
  *
  * Menu-bar icon, stealth mode and global shortcuts live in electron/stealth.
@@ -20,9 +21,12 @@ const fs   = require('fs');
 const { createNotch }   = require('./electron/notch/index.cjs');
 const { createStealth } = require('./electron/stealth/index.cjs');
 const { createCursors } = require('./electron/cursors/index.cjs');
+const { createOverlay }   = require('./electron/overlay/index.cjs');
+const { createEmergency } = require('./electron/overlay/emergency.cjs');
 
 const IS_DEV     = process.env.NODE_ENV === 'development';
 const BACKEND    = IS_DEV ? 'http://localhost:5175' : 'http://localhost:8000';
+const API        = 'http://localhost:8000';   // never through the dev server: the stop must not depend on it
 const HUD_URL    = `${BACKEND}/hud/?widget=1`;
 const HOTKEY     = process.env.NEXT_HOTKEY || 'Command+Shift+N';
 const STATE_FILE = path.join(app.getPath('userData'), 'panel-state.json');
@@ -44,6 +48,8 @@ function saveState(patch) {
 let notch       = null;
 let stealth     = null;
 let cursors     = null;   // agent cursors drawn while NEXT controls the Mac
+let overlay     = null;   // bubbles
+let emergency   = null;   // stop hotkey and heartbeat
 let quitting    = false;   // lets the panel really close on Quit instead of just hiding
 let panelWin     = null;
 let fullWin      = null;
@@ -203,6 +209,24 @@ function quickHide() {
   notch?.quickHide();
 }
 
+// Emergency stop: everything NEXT draws goes first, in this tick; then the backend is told.
+const STOP_TEXT = {
+  stopped: 'Everything stopped.',
+  ended:   'Everything stopped. The backend was frozen, so it was closed. Start NEXT again to go on.',
+  gone:    "Everything stopped. NEXT's backend isn't running.",
+  failed:  "The backend would not close. Quit it in Activity Monitor (Python, uvicorn).",
+};
+function hideEverything() {
+  overlay?.pause();
+  cursors?.pause();
+  toPanel('hud:quiet');
+}
+function reportStop(how) {
+  overlay?.resume();
+  cursors?.resume();
+  notch?.send('notch:notice', { text: STOP_TEXT[how] });
+}
+
 function extraMenuItems() {
   return [
     {
@@ -269,6 +293,7 @@ if (!gotLock) {
       onSummon: () => notch.summon(),
       onQuickHide: quickHide,
       onOpenHud: showPanel,
+      onStop: () => emergency?.stop(),
       getExtraMenuItems: extraMenuItems,
     });
     notch = createNotch({
@@ -281,6 +306,7 @@ if (!gotLock) {
 
     stealth.onChange(({ stealth: on }) => {
       notch.setStealth(on);
+      overlay?.refresh();
       if (on) hidePanel();
     });
     let wasActive = false;
@@ -294,11 +320,23 @@ if (!gotLock) {
     notch.start();
     cursors = createCursors({ backendUrl: BACKEND });
     cursors.start();
+    overlay = createOverlay({
+      backendUrl: API,
+      pageFile: path.join(__dirname, 'dist', 'overlay.html'),
+      preloadPath: path.join(__dirname, 'preload.cjs'),
+      getMode: () => stealth.get(),
+    });
+    overlay.start();
+    emergency = createEmergency({
+      backendUrl: API, onHide: hideEverything, onReport: reportStop,
+      onLost: () => { overlay.clear(); },
+    });
+    emergency.start();
     try { app.setLoginItemSettings({ openAtLogin: state.launchAtLogin }); } catch { /* unsigned dev build — unavailable until packaged */ }
     if (!globalShortcut.register(HOTKEY, togglePanel)) console.warn(`[NEXT] hotkey ${HOTKEY} is taken`);
   });
 
   app.on('before-quit', () => { quitting = true; });
-  app.on('will-quit', () => { stealth?.destroy(); notch?.destroy(); cursors?.destroy(); globalShortcut.unregisterAll(); });
+  app.on('will-quit', () => { stealth?.destroy(); notch?.destroy(); cursors?.destroy(); overlay?.destroy(); emergency?.destroy(); globalShortcut.unregisterAll(); });
   app.on('window-all-closed', () => { /* menu-bar app: stay resident when panel/full window close */ });
 }

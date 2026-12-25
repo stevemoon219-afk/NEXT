@@ -142,3 +142,19 @@ export async function getScreenshots() {
   const data = await res.json();
   return data.images || (data.image ? [data.image] : []);
 }
+
+// ── Approvals ─────────────────────────────────────────────────────────────────
+
+export async function getApprovals() {
+  const res = await fetch(`${getBackendUrl()}/api/approvals`, { headers: apiHeaders() });
+  return res.ok ? (await res.json()).approvals || [] : [];
+}
+
+export async function answerApproval(id, allow) {
+  const res = await fetch(`${getBackendUrl()}/api/approvals/${encodeURIComponent(id)}`, {
+    method:  'POST',
+    headers: apiHeaders({ 'Content-Type': 'application/json' }),
+    body:    JSON.stringify({ allow }),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+}

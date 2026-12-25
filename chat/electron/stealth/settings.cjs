@@ -10,6 +10,7 @@ const DEFAULTS = Object.freeze({
   hotkeySummon:    'Control+Option+T',
   hotkeyListen:    'Control+Option+L',
   hotkeyQuickHide: 'Control+Option+H',
+  hotkeyStop:      'Control+Option+Command+Escape',
 });
 
 // The first default for hotkeySummon. macOS uses it to switch keyboard languages.
