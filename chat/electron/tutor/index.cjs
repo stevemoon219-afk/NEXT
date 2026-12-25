@@ -4,7 +4,7 @@
  * The page comes from the backend, because the whiteboard it sends to must have the same origin.
  * While the backend is down, the copy inside the app says so. The page is created on first use.
  */
-const { BrowserWindow, ipcMain, screen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { MIN, readState, restore, beside } = require('./geometry.cjs');
@@ -15,6 +15,8 @@ function createTutor({ backendUrl, pageFile, preloadPath, userDataPath, onMic = 
   const file = path.join(userDataPath, 'tutor-state.json');
   const home = new URL('/tutor.html', backendUrl).href;
   let win = null, state = load(), pending = null, ready = false, destroyed = false;
+  let quitting = false;
+  app.on('before-quit', () => { quitting = true; });
   let tailed = false, moved = false, saveTimer = null, retryTimer = null;
 
   function load() { try { return readState(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { return readState(); } }
@@ -60,7 +62,7 @@ function createTutor({ backendUrl, pageFile, preloadPath, userDataPath, onMic = 
     win.on('will-move', () => { moved = true; detach(); keep(); });
     win.on('will-resize', () => { keep(); });
     win.on('resize', onChange);
-    win.on('close', e => { if (!destroyed) { e.preventDefault(); hide(); } });
+    win.on('close', e => { if (!destroyed && !quitting) { e.preventDefault(); hide(); } });   // ⌘W hides it, but it must not stop NEXT from quitting
 
     const wc = win.webContents;
     wc.setWindowOpenHandler(({ url }) => {
