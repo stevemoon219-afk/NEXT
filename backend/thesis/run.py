@@ -59,6 +59,7 @@ class Run:
     def __init__(self, tid: str):
         self.tid, self.loop, self.task = tid, None, None
         self.pausing, self.why = False, ""
+        self.alone = False          # Explore started it: it only goes on while the app is open
         self.begun, self.waited, self.doing = time.monotonic(), 0.0, ""
 
     @property
@@ -122,7 +123,7 @@ def _held_back() -> str:
 
 async def gate(r: Run):
     """Between two steps: may the run go on?"""
-    while not r.pausing and (why := await asyncio.to_thread(_held_back)):
+    while not r.pausing and (why := "Waiting: NEXT is closed" if r.alone and not approvals.app_open() else await asyncio.to_thread(_held_back)):
         r.doing, t = why, time.monotonic()
         await asyncio.sleep(20)
         r.waited += time.monotonic() - t
@@ -234,13 +235,36 @@ def _notes() -> list[str]:
     """Titles only."""
     try:
         d = T._obsidian_path("AI/x.md").parent
-        found = sorted((p for p in d.rglob("*.md")), key=lambda p: p.stat().st_mtime, reverse=True)
+        found = sorted((p for p in d.rglob("*.md") if "theses" not in p.relative_to(d).parts), key=lambda p: p.stat().st_mtime, reverse=True)
         return [p.stem[:80] for p in found[:30]]
     except (OSError, ValueError):
         return []
 
 
 # ── The stages ────────────────────────────────────────────────────────────────
+
+def _own(d: dict) -> dict:
+    """Explore's questions. The best one goes to search services, and it must not be Steve's own homework."""
+    d = stages.question(d)
+    q = d["questions"][d["best"]]["text"]
+    if SCHOOL.search(q) or re.search(r"\b(Steve|NEXT)\b", q):
+        raise Bad(f"This question is about Steve or his school work: “{q[:120]}”. Ask only general questions.")
+    if not 10 <= len(q) <= 400:
+        raise Bad("Each question is one sentence of 10 to 400 characters.")
+    return d
+
+
+async def do_explore(r):
+    _say(r, "Choosing a question of its own")
+    m = store.work(r.tid, "meta")
+    past = [t["question"] for t in store.every(100) if t["question"] and t["id"] != r.tid]
+    d = await call(r, "explore", stages.blocks(INTERESTS=m["interests"], NOTES=[n for n in _notes() if not SCHOOL.search(n)], PAST=past), lambda d, _: _own(d), want=2500)
+    q = d["questions"][d["best"]]["text"]
+    store.put(r.tid, "questions", d)
+    store.put(r.tid, "meta", {**m, "topic": q})
+    store.put(r.tid, "title", q[:120])
+    store.change(r.tid, question=q, stage="rivals")
+
 
 async def do_question(r):
     _say(r, "Looking for a question worth asking")
@@ -541,9 +565,9 @@ async def do_judge(r):
     end(r, "done")
 
 
-STAGES = {"question": do_question, "rivals": do_rivals, "claim": do_claim, "search": do_search, "evidence": do_evidence, "choose": do_choose,
+STAGES = {"question": do_question, "explore": do_explore, "rivals": do_rivals, "claim": do_claim, "search": do_search, "evidence": do_evidence, "choose": do_choose,
           "critic": do_critic, "repair": do_repair, "challenge": lambda r: do_repair(r, "challenge"), "write": do_write, "judge": do_judge}
-NAMES  = {"question": "Question", "rivals": "Rival answers", "claim": "Argument map", "search": "Search", "pick": "Search", "evidence": "Read", "choose": "Choose",
+NAMES  = {"question": "Question", "explore": "Question", "rivals": "Rival answers", "claim": "Argument map", "search": "Search", "pick": "Search", "evidence": "Read", "choose": "Choose",
           "critic": "Critic", "repair": "Answer the critic", "challenge": "Your objection", "write": "Write", "judge": "Judge"}
 
 
@@ -558,15 +582,40 @@ def end(r, status: str, quiet=False):
     """quiet: Steve's objection didn't hold, so the files stay and only the critic's report is new."""
     store.change(r.tid, status=status, stage="end")
     store.put(r.tid, "why", "")
+    if private(r.tid):
+        return
+    _export(r.tid, quiet)
+
+
+def private(tid: str) -> bool:
+    """An Explore draft that Steve hasn't kept: it stays inside NEXT."""
+    return store.work(tid, "meta", {}).get("mode") == "explore" and not store.work(tid, "kept")
+
+
+def keep(tid: str):
+    """Steve wants the draft in Obsidian."""
+    t = _need(tid)
+    if not private(tid):
+        raise Refused("This one isn’t a private draft.")
+    if t["status"] not in ("survived", "narrowed", "failed"):
+        raise Refused("It isn’t finished yet.")
+    _export(tid)
+    if (why := store.work(tid, "note_error")):
+        raise Refused(why)
+    store.put(tid, "kept", True)
+
+
+def _export(tid: str, quiet=False):
     try:
-        store.put(r.tid, "note", report.export(r.tid, only_critic=quiet))
-        store.put(r.tid, "note_error", "")
+        store.put(tid, "note", report.export(tid, only_critic=quiet))
+        store.put(tid, "note_error", "")
     except (OSError, ValueError) as e:                  # no vault: the thesis is still here
-        store.put(r.tid, "note_error", f"The copy in Obsidian couldn’t be written ({type(e).__name__}).")
+        store.put(tid, "note_error", f"The copy in Obsidian couldn’t be written ({type(e).__name__}).")
 
 
 def _bubble(tid: str, title: str, text: str):
-    ask.post(title, text, [("open", "Open")], on_answer=lambda a: show(tid) if a == "open" else None, word="Thesis", key="thesis", seconds=120)
+    ask.post(title, text, [("open", "Open")], on_answer=lambda a: show(tid) if a == "open" else None, word="Thesis", key="thesis", seconds=120,
+             asked=not private(tid))                    # Steve didn't ask for a draft just now: stealth mode hides it
 
 
 def _announce(tid: str):
@@ -579,6 +628,8 @@ def _announce(tid: str):
         return _bubble(tid, "This thesis failed", report.short(store.work(tid, "failed", ""), 300))
     if t["status"] == "done":
         return _bubble(tid, "The analysis is ready", f"Verdict: {store.work(tid, 'verdict')['verdict']}.")
+    if private(tid):
+        return _bubble(tid, "A private draft is ready", report.short(store.work(tid, "paper")["bubble"], 420))
     _bubble(tid, "Your thesis is ready" if t["version"] == 1 else f"The thesis is now version {t['version']}", report.short(store.work(tid, "paper")["bubble"], 420))
 
 
@@ -617,10 +668,11 @@ async def _drive(r: Run):
         _announce(r.tid)
 
 
-def _launch(tid: str):
+def _launch(tid: str, alone=False):
     """Call from the server's own loop, with _active still None."""
     global _active, _broken
     r = Run(tid)
+    r.alone = alone
     with _lock:
         if _active:
             raise Refused("Another thesis is running. Pause it or wait until it’s finished.")
@@ -638,6 +690,15 @@ def _launch(tid: str):
 def _ready():
     if _active:
         raise Refused("Another thesis is running. Pause it or wait until it’s finished.")
+    usable()
+
+
+def busy() -> bool:
+    return _active is not None
+
+
+def usable():
+    """Theses are on, and Steve has set a budget and the prices."""
     if not config.get().get("thesis", True):
         raise Refused("Theses are turned off in Settings.")
     prices(), budget()
@@ -659,6 +720,14 @@ def start(mode: str, text: str) -> str:
         _ready()
         tid = store.new("claim", meta={"mode": "analyze", "topic": text[:200], "text": text}, title=text[:80])
     _launch(tid)
+    return tid
+
+
+def explore(interests: str) -> str:
+    """Only explore.py calls this, after its own checks. No tool and no route does."""
+    _ready()
+    tid = store.new("explore", meta={"mode": "explore", "topic": "", "interests": interests}, title="A question of NEXT’s own")
+    _launch(tid, alone=True)
     return tid
 
 
@@ -814,14 +883,14 @@ router = APIRouter()
 def _line(t: dict) -> dict:
     m = store.work(t["id"], "meta", {})
     return {**{k: t[k] for k in ("id", "status", "stage", "confidence", "version", "spent_usd", "searches", "reads", "started", "updated")},
-            "mode": m.get("mode"), "title": store.work(t["id"], "title", ""), "pausing": bool(_active and _active.tid == t["id"] and _active.pausing)}
+            "mode": m.get("mode"), "private": private(t["id"]), "title": store.work(t["id"], "title", ""), "pausing": bool(_active and _active.tid == t["id"] and _active.pausing)}
 
 
 def view(tid: str) -> dict:
     t, live = _need(tid), _active if _active and _active.tid == tid else None
     keys = ("questions", "queries", "dropped", "case", "chosen", "critic", "changes", "paper", "confidence", "failed", "map", "verdict", "why", "note", "note_error")
     order = ("claim", "search", "evidence", "judge") if store.work(tid, "meta")["mode"] == "analyze" else \
-            ("question", "rivals", "search", "evidence", "choose", "critic", "repair", "write")
+            ("explore" if store.work(tid, "meta")["mode"] == "explore" else "question", "rivals", "search", "evidence", "choose", "critic", "repair", "write")
     return {**_line(t), **{k: t[k] for k in ("question", "claim", "scope")}, "topic": store.work(tid, "meta")["topic"],
             **{k: store.work(tid, k) for k in keys}, **{k: store.rows(k, tid) for k in ("rivals", "sources", "evidence", "objections")},
             "stages": [{"id": s, "name": NAMES[s]} for s in order], "doing": live.doing if live else "",
@@ -855,9 +924,7 @@ def _answer(fn):
 async def list_theses():
     def ready():
         try:
-            if not config.get().get("thesis", True):
-                return "Theses are turned off in Settings."
-            prices(), budget()
+            usable()
             return ""
         except Refused as e:
             return str(e)
@@ -913,7 +980,7 @@ async def challenge_route(tid: str, request: Request):
 
 @router.post("/api/thesis/{tid}/{action}")
 async def control_thesis(tid: str, action: str):
-    fn = {"pause": pause, "resume": resume, "cancel": cancel}.get(action)
+    fn = {"pause": pause, "resume": resume, "cancel": cancel, "keep": keep}.get(action)
     if fn is None:
-        return JSONResponse({"error": "pause, resume or cancel"}, status_code=404)
+        return JSONResponse({"error": "pause, resume, cancel or keep"}, status_code=404)
     return _answer(lambda: fn(tid) or {"ok": True})

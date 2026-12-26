@@ -104,6 +104,12 @@ def every(n: int = 50) -> list[dict]:
     return _do("SELECT * FROM theses ORDER BY started DESC, rowid DESC LIMIT ?", (n,))
 
 
+def last_of(mode: str) -> str | None:
+    """When the newest thesis of this mode was started."""
+    return next((r["started"] for r in _do("SELECT t.started, w.json FROM theses t JOIN work w ON w.thesis_id = t.id AND w.key = 'meta' ORDER BY t.started DESC")
+                 if json.loads(r["json"]).get("mode") == mode), None)
+
+
 def change(tid: str, **fields):
     if not set(fields) <= FIELDS:
         raise ValueError("unknown field")

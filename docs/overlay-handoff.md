@@ -1,8 +1,71 @@
-# Overlay build: handoff after Phase 5
+# Overlay build: handoff after Phase 6
+
+Branch `feat/overlay-guardian`, December 26, 2026. Phase 6 (Explore) was tested with a stand-in model, then committed and installed on December 26, 2026, switched off. The real draft that finishes the phase has not been run.
+
+## Built
+
+- **Explore** (`backend/thesis/explore.py`): NEXT picks its own question from what Steve says interests him and writes a private draft. Off by default.
+- **When**: at a set day and time, or after 5 to 600 minutes without mouse or keyboard. At least seven full days lie between two starts. A cancelled or failed one counts too.
+- **Only while the NEXT app is open.** If it is closed during a run, the run waits at its next step.
+- **Limits**: a draft is an ordinary thesis run, so the same code counts its time, searches, reading and money. Low battery, heat, the emergency stop and the Theses switch hold it back as well.
+- **Private**: a draft stays in `~/.next/theses`. Nothing is written to Obsidian until Steve presses **Save to Obsidian**.
+- **Page**: an Explore section on the Theses page, with interests, start, next date, and the reason if a start failed.
+
+## Files changed
+
+New: `backend/thesis/explore.py`, `backend/prompts/thesis/explore.md`, `backend/tests/test_explore.py`.
+
+Changed: `backend/thesis/` (`run`, `stages`, `store`), `backend/main.py`, `frontend/src/components/ThesesPanel.jsx`.
+
+## Tests passed, with evidence
+
+- Backend 297 of 297 (282 before). Node 75 of 75. All with a stand-in model, at no cost.
+- **Inside every limit** (stand-in model): one draft ends with its cost, searches and reading under the limits. With a $0.50 budget it pauses and saves.
+- **Timing**: eight simulated weeks give one start a week, never less than seven days apart. Turning Explore off and on doesn't start a new week.
+- **Private**: no file appears in the vault after a finished draft, a failed one or an objection. Saving writes the five files.
+- **Control**: the phone gets 403 for these settings, the shell rules refuse them, and no tool can start Explore. Missing or damaged settings mean off.
+- **On the real page** (test backend, test vault): turned on by hand for 22:26, the draft started at 22:26:01, showed "Next: Saturday, January 2", and was saved with the button.
+
+## Tests failed or not run
+
+None failing. Not run:
+
+- **A draft with the real model.** The phase counts as finished only after one stays inside every limit. It costs up to the budget, so it needs Steve's yes.
+- Whether the real model picks good questions from Steve's interests.
+- The "not using the Mac" start with a really unused Mac (the reading works; the start was only simulated).
+- The bubbles "Explore has started" and "A private draft is ready" on screen.
+
+## What Steve has to do
+
+1. Say yes to one real draft, or turn Explore on after the install and read the first one.
+2. Under **Theses… → Budget**, set the budget and prices. Explore can't be turned on without them.
+3. The open steps of Phases 1 to 5 below.
+
+## Decisions made
+
+- The settings are in `~/.next/theses/explore.json`, not in `config.json`, which NEXT's own tool can change.
+- A set time counts for one hour, for a Mac that was asleep. After that, the week is skipped.
+- A paused draft waits for **Resume**. It never goes on by itself after a restart.
+- Theses that Steve starts himself don't count toward the week.
+- A question that sounds like school work, or names Steve, is sent back to the model.
+
+## Known limits
+
+- The model sees the titles of recent notes in Obsidian `AI/`, except titles that sound like school work. It is told to keep private things out of the question, but only names and school wording are checked by code.
+- If the Mac sleeps during a run, the run is held up too, and a request that was under way may fail and pause it.
+- A request that is already under way when the app closes is finished and paid.
+
+## Next phase
+
+None: Phase 6 is the last one. The build is complete when the real draft has run and Steve's open steps below are done.
+
+---
+
+# Phase 5 (earlier, installed)
 
 Branch `feat/overlay-guardian`, December 26, 2026. Phase 5 (theses) was committed and installed on December 26, 2026. Steve's hands-on steps are still open.
 
-## Built
+### Built
 
 - **Engine** (`backend/thesis/`): eight saved stages, from question to paper. After a pause, a restart or the emergency stop, a run continues at its unfinished step when Steve presses **Resume**.
 - **Limits, counted in code**: time, searches, reading, money. Before each model call, the longest possible answer is priced, so a run can't go over its budget. No budget or no price means no start.
@@ -14,13 +77,13 @@ Branch `feat/overlay-guardian`, December 26, 2026. Phase 5 (theses) was committe
 - **Coaching** (`tutor.py`): for his own schoolwork NEXT refuses to write and opens the tutor instead.
 - **Copies** in Obsidian under `AI/theses/`, labeled "Written by NEXT". Existing files are never overwritten.
 
-## Files changed
+### Files changed
 
 New: `backend/thesis/`, `backend/prompts/thesis/`, `backend/tests/test_thesis.py`, `frontend/src/components/ThesesPanel.jsx`.
 
 Changed: `backend/` (`commands/`, `computer`, `config`, `main`, `policy`, `tools`, `tutor`), `chat/electron.cjs`, `chat/electron/overlay/index.cjs`, `frontend/src/` (`Next.jsx`, `SettingsPanel.jsx`, `WorkspacePanel.jsx`, `Icon.jsx`, `Rail.jsx`).
 
-## Tests passed, with evidence
+### Tests passed, with evidence
 
 - Backend 281 of 281 (229 before). Node 75 of 75. Real runs used `claude-opus-5` in a test copy with its own home folder; Steve's settings were not touched.
 - **One thesis finished**: "spacing beats cramming" ended as narrowed, medium confidence, 2,276 words, $4.35 including the failed first attempt. 48 of 48 quotes are in their saved files; 2 rows were dropped.
@@ -32,14 +95,14 @@ Changed: `backend/` (`commands/`, `computer`, `config`, `main`, `policy`, `tools
 - **Screens**: menu item, progress, failed result, all tabs, the evidence cards and the debate were checked in the test app.
 - **Idle**: 1.5% CPU for the backend, 1.1% with Phase 4 code measured at the same time. The thesis engine does nothing between runs.
 
-### Faults found by the real runs, now fixed
+#### Faults found by the real runs, now fixed
 
 - Ordinary chat messages failed because of a name clash (caught by an old test, never installed).
 - The model named claims by their text, or added remarks to IDs. Runs paused or paid for a second try.
 - Claims grew longer with every repair. They are now limited to 45 words and must be about the world, not about the evidence table.
 - A claim changed after small objections went to print unseen by the critic. Now it always goes back.
 
-## Tests failed or not run
+### Tests failed or not run
 
 None failing. Not run:
 
@@ -49,14 +112,16 @@ None failing. Not run:
 - Passing a flaw from a real debate on to the thesis: only in unit tests.
 - Coaching with the real model.
 
-## What Steve has to do
+### What Steve has to do
 
 1. Open **Theses…** in the menu bar, then **Budget**. Set the most one thesis may cost and copy the prices from Anthropic's page. Until then nothing starts. In the tests, the steps up to a finished paper cost about $3 to $4.50. An objection that holds adds $1.50 or more, from the same budget.
 2. Put a free OpenAlex key in `backend/.env` as `OPENALEX_API_KEY`. It works without one, but only for a few theses a day.
 3. Finish one thesis, open its citations and try **Challenge this**.
 4. The open steps of Phases 1 to 4 below.
 
-## Decisions made
+Added after the install: hover teaching makes no model calls while the app is closed (`approvals.py`, `explain.py`).
+
+### Decisions made
 
 - The model can’t set the budget or the prices. Steve does it on the Theses page.
 - Pages are fetched directly instead of with Anthropic's `web_fetch`: cheaper, and the saved text is exactly what was read.
@@ -66,7 +131,7 @@ None failing. Not run:
 - Extra states: `cancelled`, `done` (analysis), and `part` and `unread` for sources. A premise without evidence is called "not checked".
 - The pop-out window doesn't show theses.
 
-## Known limits
+### Known limits
 
 - While a new version is in work or paused, the page shows its progress, not the old paper. The old one stays in Obsidian. Cancelling then marks the whole thesis as cancelled.
 - A quote that exists can still be read wrongly. The critic looks for that, but it is a model too.
@@ -74,10 +139,6 @@ None failing. Not run:
 - NEXT makes no calculations or simulations of its own in a thesis.
 - Titles of recent notes in Obsidian `AI/` are sent to the model when it picks a question.
 - School work is recognized by wording. Unusual wording can get past it.
-
-## Next phase
-
-Before Phase 6: the steps above. Phase 6 adds **Explore**: scheduled private drafts, off by default.
 
 ---
 

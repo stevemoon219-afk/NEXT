@@ -33,6 +33,7 @@ import overlay
 import actions
 import recipes
 import tutor
+import thesis.explore
 import thesis.run
 from origin_guard import EXTENSION_ORIGIN, OriginGuard, DEV_ORIGINS
 
@@ -56,7 +57,7 @@ _AUTH_PATHS  = ("/tts", "/config", "/modes", "/vault",
 
 # These show or control the Mac's screen, so they never answer another device.
 _LOCAL_ONLY  = ("/screenshot", "/api/explain", "/api/overlay", "/api/control/resume", "/api/tutor/open",
-                "/api/guard", "/api/recipes", "/api/actions")
+                "/api/guard", "/api/recipes", "/api/actions", "/api/thesis/explore")
 # These need the token even when NEXT_AUTH_TOKEN was never set, which means: refused.
 _TOKEN_ALWAYS = ("/api/approvals", "/api/control")
 _LOCAL_HOSTS  = ("127.0.0.1", "::1", "localhost")
@@ -110,12 +111,14 @@ app.include_router(guard.router)         # /api/guard
 app.include_router(approvals.router)     # /api/approvals, /api/control
 app.include_router(actions.router)       # /api/actions
 app.include_router(recipes.router)       # /api/recipes
+app.include_router(thesis.explore.router)
 app.include_router(thesis.run.router)    # /api/thesis
 
 app.router.on_startup.append(explain.start_hover)
 app.router.on_startup.append(guard.start)
 app.router.on_startup.append(recipes.start)
 app.router.on_startup.append(thesis.run.boot)
+app.router.on_startup.append(thesis.explore.start)
 
 db = MemoryDB()
 

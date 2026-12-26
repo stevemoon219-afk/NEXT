@@ -63,6 +63,7 @@ SHAPES = {
                 scores=_o(**{p: _o(score=_I, why=_S) for p in PARTS}),
                 verdict=_enum("strong", "promising but incomplete", "weak", "refuted"), questions=_list(_S)),
 }
+SHAPES["explore"] = SHAPES["question"]
 
 
 # ── Checks ────────────────────────────────────────────────────────────────────

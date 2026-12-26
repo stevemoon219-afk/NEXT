@@ -176,7 +176,10 @@ function Finished({ d, act, busy }) {
           {tab === "evidence" && <Evidence d={d} c={c} />}
           {tab === "critic" && <Critic d={d} />}
           {tab === "challenge" && <Challenge d={d} act={act} busy={busy} />}
-          {tab === "paper" && <p style={{ ...small, marginTop: 20 }}>{d.note_error || (d.note && `Saved in Obsidian: ${d.note}`)}</p>}
+          {tab === "paper" && d.private && <div style={{ marginTop: 20 }}>
+            <p style={small}>A private draft: NEXT chose the question and wrote it by itself. It is only here, not in Obsidian.</p>
+            <Button disabled={busy} onClick={() => act(async () => { await call(`/${d.id}/keep`, "POST"); return "Saved to Obsidian."; })}>Save to Obsidian</Button></div>}
+          {tab === "paper" && !d.private && <p style={{ ...small, marginTop: 20 }}>{d.note_error || (d.note && `Saved in Obsidian: ${d.note}`)}</p>}
         </div>
       </div>
       {picked && <EvidenceCard d={d} id={picked} onClose={() => setPicked("")} />}
@@ -235,10 +238,49 @@ function Budget({ data, act, busy }) {
   );
 }
 
+const DAYS = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
+
+/** NEXT's own projects: off until Steve turns them on, at most one in seven days. */
+function Explore({ data, budget, act, busy }) {
+  const [v, setV] = useState(data);
+  const put = (k, x) => setV({ ...v, [k]: x });
+  const send = (on, text) => act(async () => {
+    const { interests, when, day, at, idle_minutes } = v;
+    const s = on ? { on, interests, when, day, at, idle_minutes: Number(idle_minutes) } : { on };
+    await call("/explore", "POST", s); setV({ ...v, on }); return text;
+  });
+  const label = { ...small, display: "block", marginBottom: 8 };
+  return (
+    <details style={{ margin: "14px 0" }}>
+      <summary style={{ ...small, cursor: "pointer" }}>Explore: {data.on ? "on" : "off"}</summary>
+      <div style={{ paddingTop: 10 }}>
+        <p style={{ ...small, margin: "0 0 10px" }}>NEXT picks its own question and writes a private draft, at most once in seven days{budget ? ` and for at most ${money(budget)} each` : ""}. It only starts while NEXT is open.</p>
+        <label style={label}>What interests you
+          <textarea value={v.interests} maxLength={1000} rows={3} onChange={e => put("interests", e.target.value)} style={{ ...field, marginTop: 3, resize: "vertical" }} /></label>
+        <label style={label}>Start
+          <select value={v.when} onChange={e => put("when", e.target.value)} style={{ ...field, marginTop: 3 }}>
+            <option value="time">At a set time</option><option value="idle">When I’m not using the Mac</option></select></label>
+        {v.when === "time" ? <>
+          <label style={label}>Day<select value={v.day} onChange={e => put("day", e.target.value)} style={{ ...field, marginTop: 3 }}>{Object.entries(DAYS).map(([k, d]) => <option key={k} value={k}>{d}</option>)}</select></label>
+          <label style={label}>Time<input type="time" value={v.at} onChange={e => put("at", e.target.value)} style={{ ...field, marginTop: 3, colorScheme: "dark" }} /></label></>
+          : <label style={label}>Minutes without mouse or keyboard<input type="number" min="5" max="600" step="1" value={v.idle_minutes} onChange={e => put("idle_minutes", e.target.value)} style={{ ...field, marginTop: 3 }} /></label>}
+        <p style={{ ...small, margin: "0 0 10px" }}>NEXT also sees the titles of your recent notes, never their text.</p>
+        <div style={{ display: "flex", gap: 8 }}>
+          <Button primary={!data.on} disabled={busy} onClick={() => send(true, data.on ? "Saved." : "Explore is on.")}>{data.on ? "Save" : "Turn on"}</Button>
+          {data.on && <Button disabled={busy} onClick={() => send(false, "Explore is off.")}>Turn off</Button>}
+        </div>
+        {data.on && <p role="status" style={{ ...small, margin: "10px 0 0" }}>{data.plan}</p>}
+        {data.trouble && <p role="alert" style={{ ...small, color: T.orange }}>{data.trouble}</p>}
+      </div>
+    </details>
+  );
+}
+
 export default function ThesesPanel({ accent, open, onClose }) {
   const [data, setData] = useState(null);
   const [chosen, setChosen] = useState(open || "");
   const [d, setD] = useState(null);
+  const [explore, setExplore] = useState(null);
   const [mode, setMode] = useState("create");
   const [text, setText] = useState("");
   const [msg, setMsg] = useState({ text: "" });
@@ -248,6 +290,7 @@ export default function ThesesPanel({ accent, open, onClose }) {
   const load = useCallback(async () => {
     try {
       setData(await call(""));
+      setExplore(await call("/explore").catch(() => null));     // refused away from this Mac
       if (id) setD(await call(`/${id}`));
     } catch (e) { setMsg({ text: e.message, bad: true }); }
   }, [id]);
@@ -286,13 +329,14 @@ export default function ThesesPanel({ accent, open, onClose }) {
         {data?.problem && <p role="alert" style={{ ...small, color: T.red }}>{data.problem}</p>}
         {msg.text && <p role={msg.bad ? "alert" : "status"} style={{ ...small, color: msg.bad ? T.red : T.green }}>{msg.text}</p>}
         {data && <Budget key={`${data.model}${data.budget}`} data={data} act={act} busy={busy} />}
+        {explore && <Explore data={explore} budget={data?.budget} act={act} busy={busy} />}
         <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
           {(data?.theses || []).map(t => (
             <li key={t.id}><button type="button" aria-current={t.id === id || undefined} onClick={() => { setChosen(t.id); setMsg({ text: "" }); }} style={{
               width: "100%", textAlign: "left", padding: "8px 10px", borderRadius: 9, border: "none", cursor: "pointer", fontFamily: FONT_UI, fontSize: 13, background: t.id === id ? rgba(accent, 0.16) : "transparent", color: T.text,
             }}>
               <div style={{ overflow: "hidden", textOverflow: "ellipsis", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>{t.title}</div>
-              <div style={{ fontSize: 11.5, marginTop: 2, color: STATUS[t.status][1] }}>{STATUS[t.status][0]}<span style={{ color: T.textSub }}>{t.confidence ? `, ${t.confidence} confidence` : ""}, {money(t.spent_usd)}</span></div>
+              <div style={{ fontSize: 11.5, marginTop: 2, color: STATUS[t.status][1] }}>{t.private ? "Private draft, " + STATUS[t.status][0].toLowerCase() : STATUS[t.status][0]}<span style={{ color: T.textSub }}>{t.confidence ? `, ${t.confidence} confidence` : ""}, {money(t.spent_usd)}</span></div>
             </button></li>
           ))}
         </ul>
