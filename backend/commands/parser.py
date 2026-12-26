@@ -33,6 +33,7 @@ _GRAMMAR = [
     ("record",  True,  r"watch me(?: do (?:this|it|that))?|record (?:a|this|a new|the) (?:recipe|task)|record this|learn this from me"),
     ("record",  False, r"(?:stop|finish|end) (?:the )?recording|(?:im )?done recording"),
     ("recipes", True,  r"(?:open|show)(?: me)? (?:the |my )?recipes?"),
+    ("theses",  True,  r"(?:open|show)(?: me)? (?:the |my )?(?:theses|thesis(?: page)?)"),
     ("clear",   True, r"(?:clear|close) (?:the |all )?bubbles?"),
     ("hud", False, rf"(?:hide|close) {_HUD}"),       # not "close next": that shuts NEXT down
 ]
@@ -75,6 +76,24 @@ def tour_step(text: str) -> str | None:
     """During a guided tour: "next", "back" or "close"."""
     said = _strip(_normalise(text or ""), _TRAIL, lead=False)
     return _STEPS.get(said) or _STEPS.get(_strip(said, _names(), lead=True))
+
+
+_THESIS  = re.compile(r"(?:(?:develop|write|create|make|build|research) (?:me )?(?:a|your own|your)(?: new)? thesis (?:about|on)|develop your own position on)\s+(?P<create>.{3,500})"
+                      r"|analy[sz]e (?:this|the following) thesis\s*[:\-—–]\s*(?P<analyze>.{20,20000})", re.I | re.S)
+
+
+def thesis(text: str) -> dict | None:
+    """“Develop a thesis about X” and “Analyze this thesis: ...”. The words after it are kept as he wrote them."""
+    text = (text or "").strip()
+    lead = "|".join(map(re.escape, sorted({*_LEAD, *_names()}, key=len, reverse=True)))
+    m = _THESIS.fullmatch(re.sub(rf"^(?:(?:{lead})\b[\s,.!:]*)+", "", text, flags=re.I))
+    if not m:
+        return None
+    mode = m.lastgroup
+    said = m[mode].strip()
+    if mode == "create":
+        said = re.sub(r"[\s,]*\b(?:please|for me|thanks|thank you)[.!]*$", "", said, flags=re.I).rstrip(" .!")
+    return {"command": "thesis", "value": True, "mode": mode, "text": said} if len(said) > 2 else None
 
 
 def match(text: str) -> dict | None:

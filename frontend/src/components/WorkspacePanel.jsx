@@ -109,7 +109,7 @@ const Tab = ({ id, label, tab, setTab }) => (
     background: tab === id ? "rgba(255,255,255,0.08)" : "transparent", color: tab === id ? T.text : T.textSub }}>{label}</button>
 );
 
-export default function WorkspacePanel({ rawContent, taskName, streaming, onClose, standalone = false }) {
+export default function WorkspacePanel({ rawContent, taskName, streaming, onClose, standalone = false, doc = null }) {
   const [tabOverride, setTabOverride] = useState(null);
   const [progress, setProgress] = useState(0);
   const progressRef = useRef(null);
@@ -159,12 +159,12 @@ export default function WorkspacePanel({ rawContent, taskName, streaming, onClos
       background: "#0a0d1a", border: standalone ? "none" : `1px solid ${T.border}`, borderRadius: standalone ? 0 : T.radius,
     }}>
       <div style={{ flexShrink: 0, display: "flex", alignItems: "center", gap: 10, padding: "10px 10px 10px 16px", borderBottom: `1px solid ${T.borderSub}`, position: "relative" }}>
-        <span style={{ fontSize: 13, fontWeight: 500, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "40%" }}>{taskName || "Workspace"}</span>
-        <div style={{ display: "flex", gap: 2, marginLeft: 8 }}><Tab id="preview" label="Preview" tab={tab} setTab={setTab} /><Tab id="code" label="Code" tab={tab} setTab={setTab} /></div>
+        <span style={{ fontSize: 13, fontWeight: 500, color: T.text, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: doc ? undefined : "40%" }}>{taskName || "Workspace"}</span>
+        {!doc && <div style={{ display: "flex", gap: 2, marginLeft: 8 }}><Tab id="preview" label="Preview" tab={tab} setTab={setTab} /><Tab id="code" label="Code" tab={tab} setTab={setTab} /></div>}
         <div style={{ flex: 1 }} />
         {!standalone && (
           <>
-            <Button onClick={() => window.open(`${import.meta.env.BASE_URL}workspace`, "_blank")} style={{ padding: "5px 11px", fontSize: 12 }}>Pop out</Button>
+            {!doc && <Button onClick={() => window.open(`${import.meta.env.BASE_URL}workspace`, "_blank")} style={{ padding: "5px 11px", fontSize: 12 }}>Pop out</Button>}
             <IconButton icon="close" title="Close" onClick={onClose} />
           </>
         )}
@@ -176,7 +176,8 @@ export default function WorkspacePanel({ rawContent, taskName, streaming, onClos
       </div>
 
       <div style={{ flex: 1, overflow: "hidden" }}>
-        {tab === "preview" && (
+        {doc}
+        {!doc && tab === "preview" && (
           previewHtml ? (
             <iframe srcDoc={previewHtml} sandbox="allow-scripts" style={{ width: "100%", height: "100%", border: "none", background: "#fff" }} title="preview" />
           ) : (
@@ -185,7 +186,7 @@ export default function WorkspacePanel({ rawContent, taskName, streaming, onClos
             </div>
           )
         )}
-        {tab === "code" && <CodeView blocks={blocks} rawContent={rawContent} />}
+        {!doc && tab === "code" && <CodeView blocks={blocks} rawContent={rawContent} />}
       </div>
     </div>
   );

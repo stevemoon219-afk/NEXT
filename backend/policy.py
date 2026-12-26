@@ -19,8 +19,8 @@ SECRET = re.compile(r"(?<!\w)\.env(?!\.example\b)(rc)?\b|\.ssh\b|\.aws\b|\.gnupg
                     r"|\.next/\w*\.db\b|Library/Keychains|login\.keychain|Login Data|Cookies\.binarycookies"
                     r"|(Chrome|Chromium|Brave-Browser|Edge|Firefox)\b.*\bcookies\b", re.I)
 # The gate itself, its answers and the rules it relies on.
-PROTECTED = re.compile(r"\b(policy|approvals|guard|guard_rules|origin_guard)\.py\b|\bguard\.json\b|\b(ask|observed|actions|recipes)\.py\b|\.next/recipe|\bextension/(manifest|worker|content|blocked)\b|backend/(tools|overlay)\.py\b|\bprompts/(modes/|\w+\.md)|backend/prompts\b"
-                       r"|/api/(approvals|control|overlay|guard|recipes|actions)\b", re.I)
+PROTECTED = re.compile(r"\b(policy|approvals|guard|guard_rules|origin_guard)\.py\b|\bguard\.json\b|\b(ask|observed|actions|recipes)\.py\b|\.next/(recipe|theses)|\bthesis/\w+\.py\b|\bextension/(manifest|worker|content|blocked)\b|backend/(tools|overlay)\.py\b|\bprompts/(modes/|thesis/|\w+\.md)|backend/prompts\b"
+                       r"|/api/(approvals|control|overlay|guard|recipes|actions|thesis)\b", re.I)
 SHELL_READ = {"ls", "pwd", "cat", "head", "tail", "wc", "grep", "stat", "file", "du", "df", "date",
               "whoami", "uname", "sw_vers", "ps", "mdfind", "mdls", "which", "echo", "sort", "cut"}
 SYSTEM_BIN = {".", "/bin", "/usr/bin", "/usr/sbin", "/sbin"}      # "." is a bare name such as `ls`
@@ -149,7 +149,7 @@ TITLES = {
     "press_element": "Press a control", "press_key": "Press a key", "type_text": "Type text", "drag": "Drag",
     "obsidian_write": "Overwrite a note", "forget": "Delete from memory", "update_config": "Change settings",
     "update_system_prompt": "Rewrite the system prompt", "fetch_url": "Open a web address",
-    "clipboard_read": "Read the clipboard", "move_file": "Move a file",
+    "clipboard_read": "Read the clipboard", "move_file": "Move a file", "start_thesis": "Start a thesis (costs money)",
 }
 
 

@@ -190,6 +190,9 @@ def system_prompt(s: dict, step: str) -> str:
     head = (PROMPTS / "tutor.md").read_text()
     for k, v in {"{step}": step, "{topic}": one_line(s["title"]), "{mode}": s["mode"]}.items():
         head = head.replace(k, v)
+    if s.get("coach") or s.get("thesis"):
+        import thesis.stages
+        head += "\n\n" + thesis.stages.prompt("coach" if s.get("coach") else "debate")
     record = learner.record(s["concept"]["id"]) if s.get("concept") else None
     return "\n\n".join([head.strip(), (PROMPTS / "tutor_rules.md").read_text().strip(), subject_rules(),
                         "WHAT STEVE HAS SHOWN ON THIS IDEA BEFORE\n" + explain.data_block("RECORD", record or {"evidence": []})])
@@ -523,7 +526,8 @@ def task_for(s: dict, step: str) -> str:
         return "Teach one idea. Ask nothing: the task comes next." + extra
     if step == "try":
         how = {"teachback": "Ask him to teach you the idea in his own words, with one example.",
-               "debate": "Put your strongest objection to him and ask him to answer it.",
+               "debate": ("Say in one sentence what the thesis claims and what it rests on. Then ask for his strongest objection to it." if s.get("thesis")
+                          else "Put your strongest objection to him and ask him to answer it."),
                "socratic": "Ask the next question of the chain. Each one is a small step beyond what he just said."}.get(
                    s["mode"], "Give one new problem, unlike any in the turns, at the given difficulty.")
         return how + " Solve it yourself with calculate first and make sure it has one clear answer, but do not show that. say is one short sentence and gives no method."
@@ -580,7 +584,7 @@ async def plan(s: dict):
     if not s["mode_chosen"]:
         s["mode"] = pick_mode(s["topic"], p)
     s.update(title=one_line(p["title"], 60) or s["title"], goal=mend(p["goal"].strip())[:300], subject=p["subject"], fast=p["fast_changing"],
-             homework=p["homework"] or bool(HOMEWORK.search(s["topic"])),
+             homework=p["homework"] or bool(HOMEWORK.search(s["topic"])) or bool(s.get("coach")),
              concept={"id": learner.concept_id(p["concept"]), "name": learner.concept_id(p["concept"]).replace("_", " "),
                       "subject": p["subject"], "prerequisites": [learner.concept_id(x) for x in p["prerequisites"][:3]]})
     screen = json.dumps((s["context"] or {}).get("CONTEXT") or {}, ensure_ascii=False)
@@ -660,7 +664,13 @@ async def on_answer(s: dict, text: str, images: list[str], ctl):
             evidence = learner.add_evidence(
                 s["concept"], lesson_id=s["id"], problem=s["question"]["text"], answer=text or "(photo)", grade=r["grade"],
                 hints_used=s["hints"], misconception=r["misconception"], minutes=round(min(60.0, (time.time() - (s["asked_at"] or time.time())) / 60), 2))
+        weigh = s.get("thesis") and s["asked"] != "why" and r["grade"] in ("correct", "partly")
         graded(s, r, evidence)
+        if weigh:                                       # he may have found a flaw: NEXT decides that apart from the debate
+            import thesis.run
+            started = thesis.run.from_debate(s["thesis"], text)
+            local(s, "respond", "I’m weighing your objection against the evidence now. If it holds, the thesis gets a new version with your name on the change. "
+                  "Theses shows the result." if started else "I’ve written your objection down in Theses. It can’t be weighed right now.", kind="aside")
     learner.save_lesson(s)
 
 
@@ -668,6 +678,8 @@ async def on_hint(s: dict, ctl, direct=False):
     if s["waiting"] != "answer" or s["asked"] == "diagnose":
         raise LessonError("There’s no open problem to give a hint for.")
     most  = 4 if s["homework"] and not s["tries"] else 5        # homework: his own attempt comes first
+    if s.get("coach"):
+        most, direct = 2, False                             # his own thesis: no step of it is ever worked out for him
     level = most if direct and most == 5 else min(most, s["hints"] + 1)
     box = {}
     async for ev in _reply(ask(s, s["step"], hint_task(s, level), ctl=ctl), box):

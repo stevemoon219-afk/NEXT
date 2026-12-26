@@ -202,6 +202,7 @@ export default function SettingsPanel({ accent, onClose }) {
         <Panel title="Modules & action log" style={{ gridColumn: "1 / -1" }}>
           <Row label="Guardian" hint="Site checks and corrections"><Tog k="guard" v={v} set={set} accent={accent} /></Row>
           <Row label="Recipes" hint="Saved automations"><Tog k="recipes" v={v} set={set} accent={accent} /></Row>
+          <Row label="Theses" hint="Research that NEXT does by itself"><Tog k="thesis" v={v} set={set} accent={accent} /></Row>
           <Row label="Hover teaching" hint="Hold Option and keep still"><Tog k="hover_teaching" v={v} set={set} accent={accent} /></Row>
           <Row label="Read bubbles aloud"><Tog k="bubble_speak" v={v} set={set} accent={accent} /></Row>
           <div style={{ fontSize: 12.5, color: T.text, margin: "14px 0 4px" }}>Last actions (kept for 30 days)</div>

@@ -1,8 +1,91 @@
-# Overlay build: handoff after Phase 4
+# Overlay build: handoff after Phase 5
+
+Branch `feat/overlay-guardian`, December 26, 2026. Phase 5 (theses) was committed and installed on December 26, 2026. Steve's hands-on steps are still open.
+
+## Built
+
+- **Engine** (`backend/thesis/`): eight saved stages, from question to paper. After a pause, a restart or the emergency stop, a run continues at its unfinished step when Steve presses **Resume**.
+- **Limits, counted in code**: time, searches, reading, money. Before each model call, the longest possible answer is priced, so a run can't go over its budget. No budget or no price means no start.
+- **Sources** (`sources.py`): OpenAlex, Crossref, arXiv, and at most one web search per side of a claim. Every text is saved with its date. A row whose quote isn't in the saved text is thrown away. Retracted papers aren't used, and this is checked again before writing.
+- **Critic**: a separate call that never sees the writer's reasons. A fatal objection must be accepted or answered with evidence. Three fatal rounds end the run as failed.
+- **Analysis** of a given thesis: premises, logic, strongest counterargument, scores and verdict.
+- **Theses page** (`ThesesPanel.jsx`, menu item, side bar): start, budget, progress, pause, resume, cancel. A finished thesis opens in the Live Workspace Panel with its paper, one page, argument map, evidence, critic and **Challenge this**.
+- **Challenge**: a debate in the tutor with the evidence loaded, or a written objection. One that holds makes a new version that credits Steve.
+- **Coaching** (`tutor.py`): for his own schoolwork NEXT refuses to write and opens the tutor instead.
+- **Copies** in Obsidian under `AI/theses/`, labeled "Written by NEXT". Existing files are never overwritten.
+
+## Files changed
+
+New: `backend/thesis/`, `backend/prompts/thesis/`, `backend/tests/test_thesis.py`, `frontend/src/components/ThesesPanel.jsx`.
+
+Changed: `backend/` (`commands/`, `computer`, `config`, `main`, `policy`, `tools`, `tutor`), `chat/electron.cjs`, `chat/electron/overlay/index.cjs`, `frontend/src/` (`Next.jsx`, `SettingsPanel.jsx`, `WorkspacePanel.jsx`, `Icon.jsx`, `Rail.jsx`).
+
+## Tests passed, with evidence
+
+- Backend 281 of 281 (229 before). Node 75 of 75. Real runs used `claude-opus-5` in a test copy with its own home folder; Steve's settings were not touched.
+- **One thesis finished**: "spacing beats cramming" ended as narrowed, medium confidence, 2,276 words, $4.35 including the failed first attempt. 48 of 48 quotes are in their saved files; 2 rows were dropped.
+- **Citations**: all 120 citation buttons open a card with the quote and a link. Of the 12 cited pages, 6 answered a script and 5 more opened in a browser window. The 12th (APA) leads to the right address, but the page stayed blank in the hidden test window.
+- **Failure is allowed**: a planted false thesis (Mozart raises intelligence for life) got three fatal objections and ended as narrowed, to "no benefit is established". The first attempt at the spacing thesis failed after three rounds, and the critic was right.
+- **Budget, resume**: with a stand-in model, a small budget stops the run and saves it, and even the longest possible answers never exceed the budget. A run stopped halfway goes on without reading any source twice. A real run also paused by itself, and went on after a restart.
+- **Steve's objection** (real model, played by the tester): a weak one was answered and changed nothing. A real flaw was accepted, credited, and led to version 2 with a more careful claim. That run then reached its $1.60 test cap and paused at $1.46, so the paper for version 2 was not written.
+- **Analysis** (real model): a flawed homework thesis was judged weak, with five hidden premises, for $0.91.
+- **Screens**: menu item, progress, failed result, all tabs, the evidence cards and the debate were checked in the test app.
+- **Idle**: 1.5% CPU for the backend, 1.1% with Phase 4 code measured at the same time. The thesis engine does nothing between runs.
+
+### Faults found by the real runs, now fixed
+
+- Ordinary chat messages failed because of a name clash (caught by an old test, never installed).
+- The model named claims by their text, or added remarks to IDs. Runs paused or paid for a second try.
+- Claims grew longer with every repair. They are now limited to 45 words and must be about the world, not about the evidence table.
+- A claim changed after small objections went to print unseen by the critic. Now it always goes back.
+
+## Tests failed or not run
+
+None failing. Not run:
+
+- **One uninterrupted run with the final rules.** The finished thesis was restarted from "Choose" on the same evidence after the first attempt failed, and its last wording was not seen by the critic. The objection run used the final rules for the claim.
+- **A second version of a paper** with the real model (see above). With the stand-in model it works.
+- The arXiv search inside a real run, low battery and heat (unit tests only), and starting by voice.
+- Passing a flaw from a real debate on to the thesis: only in unit tests.
+- Coaching with the real model.
+
+## What Steve has to do
+
+1. Open **Theses…** in the menu bar, then **Budget**. Set the most one thesis may cost and copy the prices from Anthropic's page. Until then nothing starts. In the tests, the steps up to a finished paper cost about $3 to $4.50. An objection that holds adds $1.50 or more, from the same budget.
+2. Put a free OpenAlex key in `backend/.env` as `OPENALEX_API_KEY`. It works without one, but only for a few theses a day.
+3. Finish one thesis, open its citations and try **Challenge this**.
+4. The open steps of Phases 1 to 4 below.
+
+## Decisions made
+
+- The model can’t set the budget or the prices. Steve does it on the Theses page.
+- Pages are fetched directly instead of with Anthropic's `web_fetch`: cheaper, and the saved text is exactly what was read.
+- At most 55% of the budget goes to searching and reading, so there is money left for the critic and the paper.
+- After a restart or the emergency stop, a run waits for **Resume** instead of going on by itself.
+- Confidence is capped by code: only abstracts, few sources or an open major objection lower it.
+- Extra states: `cancelled`, `done` (analysis), and `part` and `unread` for sources. A premise without evidence is called "not checked".
+- The pop-out window doesn't show theses.
+
+## Known limits
+
+- While a new version is in work or paused, the page shows its progress, not the old paper. The old one stays in Obsidian. Cancelling then marks the whole thesis as cancelled.
+- A quote that exists can still be read wrongly. The critic looks for that, but it is a model too.
+- Many papers are only open as abstracts. The paper and the cards say which.
+- NEXT makes no calculations or simulations of its own in a thesis.
+- Titles of recent notes in Obsidian `AI/` are sent to the model when it picks a question.
+- School work is recognized by wording. Unusual wording can get past it.
+
+## Next phase
+
+Before Phase 6: the steps above. Phase 6 adds **Explore**: scheduled private drafts, off by default.
+
+---
+
+# Phase 4 (earlier, installed)
 
 Branch `feat/overlay-guardian`, December 26, 2026. Phase 4 (automation) was committed and installed on December 26, 2026. Steve's hands-on steps are still open.
 
-## Built
+### Built
 
 - **Click checks** (`backend/computer.py`): `click` needs `expect`, the label it means to press. A different label, a look older than 20 s, or another app in front cancels it. The label is read again right before the click.
 - **Verify rule** (`backend/agent.py`): while an action is unchecked, NEXT's words are held back. It gets one reminder; if it still hasn't looked, code adds "Not checked: …" to the reply.
@@ -13,7 +96,7 @@ Branch `feat/overlay-guardian`, December 26, 2026. Phase 4 (automation) was comm
 - **Recipes** (`backend/recipes.py`, `RecipesPanel.jsx`): run by hand, at a time, when a file arrives or when an app opens. "Watch me do it" records control names. Three examples are included, all off.
 - **Screens**: task bubbles (`chat/src/overlay/Task.jsx`), a label beside each agent's arrow, a Recipes page and menu item, module switches, and an action log with Export, Delete all and Undo.
 
-## Files changed
+### Files changed
 
 New: the files above, `backend/ask.py`, `backend/prompts/automation.md`, `backend/tests/test_actions.py`, `backend/tests/test_recipes.py`.
 
@@ -21,7 +104,7 @@ Changed: `backend/` (`agent`, `approvals`, `ax`, `commands/`, `computer`, `confi
 
 One existing test changed: `test_click_cancelled_if_the_screen_changed` now passes `expect` and a fresh look, which `click` requires. What it checks is the same.
 
-## Tests passed, with evidence
+### Tests passed, with evidence
 
 - Backend 229 of 229 (184 before). Node 75 of 75.
 - **Three recipes, run and undone in the real app** with a temporary home folder: a PDF was filed 14 s after it arrived (10 s of that is the settling wait); a daily note was made at its set time; two windows went to the left and right half. Each undo restored the exact start.
@@ -33,7 +116,7 @@ One existing test changed: `test_click_cancelled_if_the_screen_changed` now pass
 - **Recording** three real clicks in Preview gave three named steps, with no positions.
 - **Idle**: backend about 0.4% CPU, about 1.5% with two triggers on.
 
-## Tests failed or not run
+### Tests failed or not run
 
 None failing. Not run:
 
@@ -43,14 +126,14 @@ None failing. Not run:
 - Only in unit tests: the app-opening trigger, "1 recipe was missed", and the recipe suggestion.
 - The model drafting a recipe from a spoken request.
 
-## What Steve has to do
+### What Steve has to do
 
 1. Give NEXT a small mouse task and move the mouse in the middle. It must stop and ask.
 2. Open **Recipes…** in the menu bar. Check the subjects and folders of "File class downloads" before turning it on.
 3. If wanted, make a Shortcut called "Study Focus". Without it, that step is skipped and NEXT says so.
 4. The open steps of Phases 1 to 3 below.
 
-## Decisions made
+### Decisions made
 
 - A click on a control without a name asks first. Text fields without a name don't, because a click there only places the cursor.
 - Only one task or recipe controls the Mac at a time. A second one is told to wait.
@@ -60,17 +143,13 @@ None failing. Not run:
 - Moves outside Steve's own folders, into hidden folders or `Library`, or of a whole main folder ask first. Secret files are never moved.
 - Example 2 uses Google Chrome on the right instead of the whiteboard, because the whiteboard is inside NEXT's own window, which NEXT may not control.
 
-## Known limits
+### Known limits
 
 - Clicks, typing, key presses and scripts can't be undone.
 - The order check looks for wording in English and Korean. Unusual wording can get past it, and so can words inside a picture. The approval rules still apply then.
 - With Stage Manager on, macOS shows one app at a time, so left and right halves aren't visible together.
 - Recorded typing is an empty step: Steve fills in the text.
 - A recipe says "not checked" for clicks and typing, because no model looks at the screen while it runs.
-
-## Next phase
-
-Before Phase 5: the steps above.
 
 ---
 

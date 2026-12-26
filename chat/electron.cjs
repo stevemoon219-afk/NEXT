@@ -269,6 +269,7 @@ function extraMenuItems() {
       click: item => { state = saveState({ launchAtLogin: item.checked }); try { app.setLoginItemSettings({ openAtLogin: item.checked }); } catch { /* unsigned dev build — unavailable until packaged */ } },
     },
     { label: 'Recipes…', click: () => showRecipes() },
+    { label: 'Theses…', click: () => showTheses() },
     { label: 'Open Full Window', click: createFullWindow },
   ];
 }
@@ -283,13 +284,15 @@ function toggleTutor() {
 ipcMain.on('tutor:open-topic', (_e, p) => {
   if (typeof p?.topic === 'string' && p.topic.trim()) tutor?.open({ topic: p.topic.trim().slice(0, 2000) });
 });
-/** Open the window on its Recipes page, at one recipe if there is an ID. The page fetches this when it's ready. */
+/** Open the window on its Recipes or Theses page, at one of them if there is an ID. The page fetches this when it's ready. */
 let wanted = null;
-function showRecipes(recipe = '') {
-  wanted = { page: 'recipes', recipe };
+function showPage(what) {
+  wanted = what;
   showPanel();
   toPanel('hud:show');
 }
+const showRecipes = (recipe = '') => showPage({ page: 'recipes', recipe });
+const showTheses  = (thesis = '') => showPage({ page: 'theses', thesis });
 ipcMain.handle('hud:wanted', () => { const w = wanted; wanted = null; return w; });
 ipcMain.on('hud:open', showPanel);
 ipcMain.on('hud:close', hidePanel);
@@ -393,6 +396,7 @@ if (!gotLock) {
       getMode: () => stealth.get(),
       onTutor: what => tutor.open(what),
       onRecipes: showRecipes,
+      onTheses: showTheses,
       getTutor: () => tutor.bounds(),
       onLooking: on => notch.send('notch:looking', { on }),
       onTour: on => notch.send('notch:tour', { on }),

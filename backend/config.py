@@ -54,6 +54,16 @@ DEFAULTS: dict = {
     # ── Recipes (docs/overlay-spec.md section 4) ─────────────────────────────
     "recipes":          True,           # False: no trigger starts anything, and none can be run
 
+    # ── Theses (docs/overlay-spec.md section 8). Counted by thesis/run.py ────
+    "thesis":              True,        # False: none can be started or resumed
+    "thesis_max_minutes":  45,
+    "thesis_max_searches": 60,
+    "thesis_max_reads":    25,
+    "thesis_dry_searches": 3,           # stop searching after this many with no new source
+    "thesis_budget_usd":   None,        # dollars for one thesis. None: none can start until Steve sets it
+    "thesis_model":        None,        # None: use "model"
+    "model_prices":        {},          # {"<model>": {"input": $, "output": $}, "web_search_per_1000": $}, copied by Steve
+
     # ── Voice ────────────────────────────────────────────────────────────────
     "tts_engine":       "kokoro",     # kokoro (local) | edge (Microsoft neural voices; also used as fallback)
     "tts_voice":        "bm_daniel",

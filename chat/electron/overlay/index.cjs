@@ -10,7 +10,7 @@ const DISPLAY_EVENTS = ['display-added', 'display-removed', 'display-metrics-cha
 const RETRY_MS = 3000;
 const DOUBLE_MS = 500;                        // the hotkey twice within this: draw a box
 const REGION_MS = 20000;                      // the box tool never stays open longer than this
-const HIDDEN_KINDS = new Set(['capture', 'look', 'tutor', 'recipes']);
+const HIDDEN_KINDS = new Set(['capture', 'look', 'tutor', 'recipes', 'theses']);
 // Plain keys are taken only while a tour or the box tool is open.
 const KEYS = {
   teach: { 'Control+Option+Up': 'deeper', 'Control+Option+Down': 'simpler', 'Control+Option+Escape': 'close' },
@@ -22,12 +22,12 @@ const SHOWN_IN_STEALTH = new Set(['lock']);   // docs/overlay-spec.md section 5
 const HEADERS = { 'Content-Type': 'application/json', 'User-Agent': `NEXT Electron/${process.versions.electron}` };
 
 function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({}), log = console.warn,
-  onTutor = () => {}, getTutor = () => null, onLooking = () => {}, onTour = () => {}, onSpeak = () => {}, onNotice = () => {}, onLocks = () => {}, onRecipes = () => {} }) {
+  onTutor = () => {}, getTutor = () => null, onLooking = () => {}, onTour = () => {}, onSpeak = () => {}, onNotice = () => {}, onLocks = () => {}, onRecipes = () => {}, onTheses = () => {} }) {
   const wins = new Map();                     // display id -> { win, ready, crashed }
   const placed = new Map();                   // item id -> display id, for items that don't name one
   let data = { version: -1, state: {} };
   let region = null, regionTimer = null, lastPress = 0;   // region: display id while Steve draws a box
-  let keysFor = null, keys = [], looking = false, touring = false, spoken = '', opened = null, page = null;
+  let keysFor = null, keys = [], looking = false, touring = false, spoken = '', opened = null, page = null, thesisPage = null;
   let stopped = false, paused = false, abort = null, wake = null;
   let typing = null;                          // the bubble window that has the keyboard, for typing a site's name
 
@@ -51,6 +51,8 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
     const tail = tutorTail(data.state?.tutor);
     const recipes = data.state?.recipes;        // the backend asks for the Recipes page: once per request
     if (recipes && recipes.open !== page) { page = recipes.open; onRecipes(recipes.recipe); }
+    const theses = data.state?.theses;
+    if (theses && theses.open !== thesisPage) { thesisPage = theses.open; onTheses(theses.thesis); }
     for (const id of placed.keys()) if (!data.state[id]) placed.delete(id);
     for (const [id, e] of wins) {
       if (!alive(e) || !e.ready) continue;

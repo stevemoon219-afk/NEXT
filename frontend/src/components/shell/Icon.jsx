@@ -8,6 +8,7 @@ const P = {
   canvas:   "M4 4h16v12H4zM8 20h8M12 16v4M8 12l3-3 2 2 3-4",
   memory:   "M12 3a5 5 0 0 0-5 5v1a4 4 0 0 0-2 7 4 4 0 0 0 4 5h6a4 4 0 0 0 4-5 4 4 0 0 0-2-7V8a5 5 0 0 0-5-5zM9 12h6M12 9v6",
   recipes:  "M7 4v16l12-8zM3 5v14",
+  theses:   "M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h5",
   tasks:    "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2",
   mic:      "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6",
   stop:     "M6 6h12v12H6z",

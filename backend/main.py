@@ -33,6 +33,7 @@ import overlay
 import actions
 import recipes
 import tutor
+import thesis.run
 from origin_guard import EXTENSION_ORIGIN, OriginGuard, DEV_ORIGINS
 
 load_dotenv()
@@ -109,10 +110,12 @@ app.include_router(guard.router)         # /api/guard
 app.include_router(approvals.router)     # /api/approvals, /api/control
 app.include_router(actions.router)       # /api/actions
 app.include_router(recipes.router)       # /api/recipes
+app.include_router(thesis.run.router)    # /api/thesis
 
 app.router.on_startup.append(explain.start_hover)
 app.router.on_startup.append(guard.start)
 app.router.on_startup.append(recipes.start)
+app.router.on_startup.append(thesis.run.boot)
 
 db = MemoryDB()
 

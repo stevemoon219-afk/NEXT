@@ -244,6 +244,8 @@ def update_config(patch: str):
     data = json.loads(patch)
     if not isinstance(data, dict):
         return "patch must be a JSON object."
+    if (mine := {"thesis_budget_usd", "model_prices"} & set(data)):
+        return f"Tool error: only Steve sets {' and '.join(sorted(mine))}. He does it in NEXT's window under Theses, Budget."
     new = config.update(data)
     return "Config updated: " + json.dumps({k: new.get(k) for k in data})
 

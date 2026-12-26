@@ -8,7 +8,7 @@ import config
 
 from . import mode
 from .mode import router
-from .parser import match, tour_step
+from .parser import match, thesis as thesis_words, tour_step
 
 __all__ = ["handle", "match", "router", "mode", "sse_events"]
 
@@ -29,13 +29,13 @@ def handle(text: str, remote: bool = False, images: bool = False) -> dict | None
         # "Next" is also the way out of the last stop.
         explain.act(item.id, step) or (step == "next" and explain.act(item.id, "close"))
         return _result({"command": "tour", "value": step != "close"})
-    cmd = match(text)
+    cmd = match(text) or (None if images else thesis_words(text))
     if cmd is None:
         return None
     name, value, reply = cmd["command"], cmd["value"], ""
     if name in ("explain", "tour") and (remote or images):
         return None                          # about the conversation or the photo, not the Mac's screen
-    if name in ("tutor", "hover", "clear", "undo", "record", "recipes", "recipe") and remote:
+    if name in ("tutor", "hover", "clear", "undo", "record", "recipes", "recipe", "theses") and remote:
         return _result(cmd, MAC_ONLY_REPLY)
     if name == "stealth":
         mode.mirror.set(value)
@@ -62,6 +62,13 @@ def handle(text: str, remote: bool = False, images: bool = False) -> dict | None
         if not (rid := recipes.by_name(cmd["name"])):
             return None                      # not one of his: let the model work out what he means
         reply = recipes.start_soon(rid)
+    elif name == "theses":
+        import thesis.run
+        thesis.run.show()
+    elif name == "thesis":
+        import thesis.run
+        reply = thesis.run.say_start(cmd["mode"], cmd["text"], local=not remote)
+        cmd = {"command": name, "value": value}
     elif name == "clear":
         explain.clear()
     elif name == "hover":

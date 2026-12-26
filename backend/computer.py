@@ -1230,4 +1230,4 @@ async def run_agents(tasks: list):
     return "\n\n".join(f"Agent {n}: {r}" for (n, _), r in zip(jobs, reports))
 
 
-WORKER_ONLY_TOOLS_OFF = ("run_agents", "set_agents", "disagree", "settle_disagreement", "show_plan", "undo", "draft_recipe", "run_recipe")
+WORKER_ONLY_TOOLS_OFF = ("run_agents", "set_agents", "disagree", "settle_disagreement", "show_plan", "undo", "draft_recipe", "run_recipe", "start_thesis")
