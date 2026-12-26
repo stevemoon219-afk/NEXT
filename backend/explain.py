@@ -677,11 +677,16 @@ class Hover:
         self.fired = True
         return True
 
-    def loop(self):
+    def off(self) -> bool:
+        """With the app closed nobody would see the bubble, but its answer would still cost money."""
         from commands import mode
+        return not config.get().get("hover_teaching") or not approvals.app_open() or mode.mirror.stealth or approvals.stop.stopped or tour_active()
+
+    def loop(self):
         while True:
             try:
-                if not config.get().get("hover_teaching") or mode.mirror.stealth or approvals.stop.stopped or tour_active():
+                if self.off():
+                    self.pos, self.fired = None, False
                     time.sleep(1)
                     continue
                 pos = ax.pointer()

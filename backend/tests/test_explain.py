@@ -312,6 +312,16 @@ class Hovering(unittest.TestCase):
         self.assertFalse(h.step(True, (60, 10), 3)); self.assertTrue(h.step(True, (60, 10), 3.5))
         self.assertFalse(h.step(False, (60, 10), 4)); self.assertFalse(h.step(True, (60, 10), 4.1))
 
+    def test_off_while_the_app_is_closed(self):
+        """The backend runs on after Quit. A bubble nobody sees must not be paid for."""
+        h = explain.Hover()
+        with patch.object(config, "get", lambda: {**config.DEFAULTS, "hover_teaching": True}), patch.object(approvals, "_last_beat", float("-inf")):
+            self.assertTrue(h.off())
+            TestClient(main.app, base_url="http://localhost:8000", client=("127.0.0.1", 50000)).get("/api/control/heartbeat")
+            self.assertFalse(h.off())
+            approvals._last_beat -= approvals.APP_GONE
+            self.assertTrue(h.off())
+
 
 class Privacy(unittest.TestCase):
     def test_excluded_apps_sites_and_private_windows(self):

@@ -270,8 +270,20 @@ async def control_resume():
     return {"ok": True, "stopped": False}
 
 
+APP_GONE = 5.0              # the app asks for a heartbeat every second; without one for this long, it's closed
+_last_beat = float("-inf")
+
+
+def app_open() -> bool:
+    """Is the NEXT app on this Mac running? The backend goes on without it, for the phone."""
+    return time.monotonic() - _last_beat < APP_GONE
+
+
 @router.get("/api/control/heartbeat")
-async def heartbeat():
+async def heartbeat(request: Request):
+    global _last_beat
     import guard
+    if not request.state.remote:
+        _last_beat = time.monotonic()
     return {"pid": os.getpid(), "stopped": stop.stopped, "boot": BOOT,
             "hover": bool(config.get().get("hover_teaching")), "guard": guard.status()}
