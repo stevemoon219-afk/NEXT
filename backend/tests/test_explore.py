@@ -153,11 +153,11 @@ class Draft(Base):
         self.assertTrue(run.private(tid))
 
     def test_small_budget_pauses(self):
-        self.cfg["thesis_budget_usd"] = 0.5
+        self.cfg["thesis_budget_usd"] = 0.3
         explore.save(ON)
         r = store.get(self.tick())
         self.assertEqual(r["status"], "paused")
-        self.assertLessEqual(r["spent_usd"], 0.5)
+        self.assertLessEqual(r["spent_usd"], 0.3)
 
     def test_waits_while_the_app_is_closed(self):
         explore.save(ON)

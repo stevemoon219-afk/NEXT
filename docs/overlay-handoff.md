@@ -1,6 +1,6 @@
 # Overlay build: handoff after Phase 6
 
-Branch `feat/overlay-guardian`, December 26, 2026. Phase 6 (Explore) was tested with a stand-in model, then committed and installed on December 26, 2026, switched off. The real draft that finishes the phase has not been run.
+Branch `feat/overlay-guardian`, December 26, 2026. Phase 6 (Explore) was tested with a stand-in model, then committed and installed on December 26, 2026, switched off. One real draft with a $2 cap stayed inside every limit, but paused before its paper was written. The two fixes this led to (below) are in the code, tested with a stand-in model only.
 
 ## Built
 
@@ -9,6 +9,8 @@ Branch `feat/overlay-guardian`, December 26, 2026. Phase 6 (Explore) was tested 
 - **Only while the NEXT app is open.** If it is closed during a run, the run waits at its next step.
 - **Limits**: a draft is an ordinary thesis run, so the same code counts its time, searches, reading and money. Low battery, heat, the emergency stop and the Theses switch hold it back as well.
 - **Private**: a draft stays in `~/.next/theses`. Nothing is written to Obsidian until Steve presses **Save to Obsidian**.
+- **Money for the paper** (all theses NEXT writes): about the price of the paper, at most a quarter of the budget, is kept back until it is written. With a small budget NEXT reads less and hears the critic fewer times, and the paper's confidence section says so.
+- **On the question**: the critic, a separate call, must say whether the claim answers the question. If not, code makes that a fatal objection, so the claim has to change or the thesis fails.
 - **Page**: an Explore section on the Theses page, with interests, start, next date, and the reason if a start failed.
 
 ## Files changed
@@ -19,8 +21,11 @@ Changed: `backend/thesis/` (`run`, `stages`, `store`), `backend/main.py`, `front
 
 ## Tests passed, with evidence
 
-- Backend 297 of 297 (282 before). Node 75 of 75. All with a stand-in model, at no cost.
-- **Inside every limit** (stand-in model): one draft ends with its cost, searches and reading under the limits. With a $0.50 budget it pauses and saves.
+- Backend 300 of 300 (282 before). Node 75 of 75. These use a stand-in model.
+- **One real draft** (`claude-opus-5`, test copy, $2 cap, at most 7 texts and 18 searches): Explore's clock started it. It paused after 10 of 45 minutes at $1.9997, with 18 searches and 7 texts read. All 25 quotes are in their saved files, and nothing was written to the vault.
+- **Inside every limit** (stand-in model): one draft ends with its cost, searches and reading under the limits. With a $0.30 budget it pauses and saves.
+- **Small budget** (stand-in model with about the step costs of the real run): with $2 the paper is written after one round with the critic, with $5 after three.
+- **Off the question** (stand-in model): the claim is sent back; three times off the question ends as failed, without a paper.
 - **Timing**: eight simulated weeks give one start a week, never less than seven days apart. Turning Explore off and on doesn't start a new week.
 - **Private**: no file appears in the vault after a finished draft, a failed one or an objection. Saving writes the five files.
 - **Control**: the phone gets 403 for these settings, the shell rules refuse them, and no tool can start Explore. Missing or damaged settings mean off.
@@ -30,15 +35,16 @@ Changed: `backend/thesis/` (`run`, `stages`, `store`), `backend/main.py`, `front
 
 None failing. Not run:
 
-- **A draft with the real model.** The phase counts as finished only after one stays inside every limit. It costs up to the budget, so it needs Steve's yes.
-- Whether the real model picks good questions from Steve's interests.
+- **A finished paper from Explore with the real model.** The $2 ran out in the third round with the critic, before writing. Saving a real draft and opening its citations are therefore untested too.
+- The two fixes with the real model.
+- Questions from Steve's own interests and notes. The test used made-up ones, and its eight questions were specific and answerable.
 - The "not using the Mac" start with a really unused Mac (the reading works; the start was only simulated).
 - The bubbles "Explore has started" and "A private draft is ready" on screen.
 
 ## What Steve has to do
 
-1. Say yes to one real draft, or turn Explore on after the install and read the first one.
-2. Under **Theses… → Budget**, set the budget and prices. Explore can't be turned on without them.
+1. Under **Theses… → Budget**, set the budget and prices. Explore can't be turned on without them. $2 may now be enough for a paper with one round of criticism, but this is not proven. The one finished in Phase 5 took $4.35, including a failed first attempt.
+2. Turn Explore on and read the first draft.
 3. The open steps of Phases 1 to 5 below.
 
 ## Decisions made
@@ -52,12 +58,14 @@ None failing. Not run:
 ## Known limits
 
 - The model sees the titles of recent notes in Obsidian `AI/`, except titles that sound like school work. It is told to keep private things out of the question, but only names and school wording are checked by code.
+- The price of the paper is an estimate. If the model needs a second try, a small budget can still run out before the paper is done.
+- Whether a claim answers the question is the critic's judgment. Code only enforces what follows from it.
 - If the Mac sleeps during a run, the run is held up too, and a request that was under way may fail and pause it.
 - A request that is already under way when the app closes is finished and paid.
 
 ## Next phase
 
-None: Phase 6 is the last one. The build is complete when the real draft has run and Steve's open steps below are done.
+None: Phase 6 is the last one. The build is complete when a real draft has been finished and read, and Steve's open steps below are done.
 
 ---
 

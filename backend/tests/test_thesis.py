@@ -40,7 +40,7 @@ def answer(stage, content, n):
     if stage == "choose":
         return {"none_survived": False, "rival": "R1", "narrowed": False, **CASE, "why": "best"}
     if stage == "critic":
-        return {"objections": [{"claim": "T0", "problem": "Small samples.", "severity": "minor", "would_answer": "More."}], "survives": True, "breaking_test": "A big trial."}
+        return {"objections": [{"claim": "T0", "problem": "Small samples.", "severity": "minor", "would_answer": "More."}], "answers_question": True, "survives": True, "breaking_test": "A big trial."}
     if stage in ("repair", "challenge"):
         ids = re.findall(r'"id": "(O\d+)"', content.split("<OBJECTIONS>")[1])
         return {"answers": [{"objection": o, "outcome": "answered", "answer": "E1 shows it."} for o in ids], "action": "keep", **CASE, "confidence": "high", "reasons": ["Several sources agree."], "why": ""}
@@ -272,6 +272,20 @@ class Failure(Base):
         self.assertEqual((t["status"], t["claim"]), ("narrowed", "Spacing improves recall, wording number 1"))
         self.assertIn(t["claim"], [c for c in self.fake.calls if c["stage"] == "critic"][-1]["content"])
 
+    def test_a_claim_about_something_else_is_sent_back(self):
+        self.fake.over["critic"] = lambda c, n: {**answer("critic", c, n), "answers_question": n > 0}      # it calls it minor
+        self.fake.over["repair"] = lambda c, n: {**answer("repair", c, n), **({"action": "narrow", "claim": "Spacing improves recall after one week"} if n == 0 else {})}
+        tid = self.create()
+        self.assertEqual((store.get(tid)["status"], store.get(tid)["claim"]), ("narrowed", "Spacing improves recall after one week"))
+        first = [o for o in store.rows("objections", tid) if o["round"] == 101]
+        self.assertEqual([(o["claim_ref"], o["severity"]) for o in first], [("T0", "fatal"), ("T0", "minor")])
+        for stage in ("choose", "critic", "repair"):
+            self.assertIn("Question 3?", next(c for c in self.fake.calls if c["stage"] == stage)["content"])
+        self.fake.over["critic"] = lambda c, n: {**answer("critic", c, n), "answers_question": False}
+        self.fake.over["repair"] = lambda c, n: {**answer("repair", c, n), "action": "narrow", "claim": f"Another side issue, number {n}"}
+        tid = self.create()                                 # three times off the question: no paper
+        self.assertEqual((store.get(tid)["status"], bool(store.work(tid, "paper"))), ("failed", False))
+
     def test_none_survived_and_rejected(self):
         self.fake.over["choose"] = lambda c, n: {**answer("choose", c, n), "none_survived": True, "why": "Every claim is contradicted."}
         self.assertEqual(store.get(self.create())["status"], "failed")
@@ -312,6 +326,39 @@ class Limits(Base):
         self.assertEqual(store.get(tid)["status"], "survived")
         self.assertNotIn("question", self.fake.stages()[before:])
         self.assertNotIn("search", self.fake.stages()[before:])
+
+    def test_the_paper_gets_its_money(self):
+        """A run with the costs of the real one that spent $2 on the critic and never wrote."""
+        cost = {"question": .036, "rivals": .029, "search": .056, "pick": .102, "evidence": .1, "choose": .141, "critic": .18, "repair": .18, "write": .4}
+        self.cfg["thesis_max_reads"] = 7
+        self.fake.hook = lambda stage, n: setattr(self.fake, "usage", (0, int(cost[stage] / 25 * 1e6)))
+        def repair(c, n):
+            now = json.loads(re.search(r'"claim": ("[^"]*")', c.split("<DRAFT>")[1])[1])
+            if run.LAST in c:
+                return {**answer("repair", c, n), "claim": now}
+            return {**answer("repair", c, n), "action": "narrow", "claim": f"Spacing improves recall, wording number {n}"}
+        self.fake.over["repair"] = repair
+        for b, rounds in ((2.0, 1), (5.0, 3)):
+            self.cfg["thesis_budget_usd"], self.fake.calls = b, []
+            tid = self.create()
+            t = store.get(tid)
+            self.assertEqual((t["status"], self.fake.stages().count("critic"), self.fake.stages().count("write")),
+                             ("survived" if rounds == 1 else "narrowed", rounds, 1), b)
+            self.assertLessEqual(t["spent_usd"], b)
+            self.assertIn(t["claim"], [c for c in self.fake.calls if c["stage"] == "critic"][-1]["content"])
+            self.assertEqual("The budget only allowed 1 round with the critic." in store.work(tid, "confidence")["reasons"], rounds == 1)
+
+    def test_a_claim_that_cannot_stay_waits_for_money(self):
+        self.cfg["thesis_budget_usd"] = 1.7
+        self.fake.over["repair"] = lambda c, n: {**answer("repair", c, n), "action": "reject", "why": "It can't stay."}
+        self.fake.hook = lambda stage, n: setattr(self.fake, "usage", (0, 20_000 if stage == "choose" else 1000))
+        tid = self.create()
+        self.assertEqual((store.get(tid)["status"], store.get(tid)["stage"]), ("paused", "repair"))     # not "failed": it was never tried
+        self.assertIn("new wording", store.work(tid, "why"))
+        self.cfg["thesis_budget_usd"] = 5.0
+        self.fake.over["repair"] = lambda c, n: {**answer("repair", c, n), **({"action": "narrow", "claim": "Spacing helps after a week"} if run.LAST not in c and "after a week" not in c else {"claim": store.get(tid)["claim"]})}
+        self.go(lambda: run.resume(tid))
+        self.assertEqual((store.get(tid)["status"], store.get(tid)["claim"]), ("narrowed", "Spacing helps after a week"))
 
     def test_max_tokens_keep_the_budget(self):
         """Even if every answer were as long as allowed, the budget would hold."""
@@ -533,10 +580,10 @@ class Checks(unittest.TestCase):
         d = stages.case({**json.loads(json.dumps(CASE)), "against": ["E1 shows the reverse", "All rows are abstracts"]}, {"E1"})
         self.assertEqual(d["against"], ["E1"])
         o = {"claim": "C2 / T0 (pooling)", "problem": "p", "severity": "minor", "would_answer": "w"}
-        self.assertEqual(stages.critic({"objections": [o]}, {"T0", "C1", "C2"})["objections"][0]["claim"], "C2")
-        self.assertEqual(stages.critic({"objections": [{**o, "claim": "Scope (exclusion of music)"}]}, {"T0", "C1"})["objections"][0]["claim"], "T0")
+        self.assertEqual(stages.critic({"answers_question": True, "objections": [o]}, {"T0", "C1", "C2"})["objections"][0]["claim"], "C2")
+        self.assertEqual(stages.critic({"answers_question": True, "objections": [{**o, "claim": "Scope (exclusion of music)"}]}, {"T0", "C1"})["objections"][0]["claim"], "T0")
         with self.assertRaises(stages.Bad):
-            stages.critic({"objections": [{**o, "claim": "C9"}]}, {"T0", "C1"})
+            stages.critic({"answers_question": True, "objections": [{**o, "claim": "C9"}]}, {"T0", "C1"})
         for wrong in ({"against": ["E7"]}, {"claim": "word " * 46}):
             with self.assertRaises(stages.Bad):
                 stages.case({**json.loads(json.dumps(CASE)), **wrong}, {"E1"})

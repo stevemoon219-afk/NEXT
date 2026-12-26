@@ -3,7 +3,8 @@ One thesis at a time. This file owns the order of the stages, the limits, pause 
 
 The limits are counted here and nowhere else: the prompts never mention them, and no answer from a model
 can move them. Before every model call the most it can cost is worked out, and max_tokens is cut so that
-the budget holds. If too little is left for a useful answer, the run saves its work and pauses.
+the budget holds. If too little is left for a useful answer, the run saves its work and pauses. The price of
+the paper is kept back until it is written, so the critic can't use it up.
 
   create    question -> rivals -> search -> evidence -> choose -> critic <-> repair -> write
   analyze   claim -> search -> evidence -> judge
@@ -37,6 +38,8 @@ from .stages import Bad
 
 DONE       = ("survived", "narrowed", "failed", "done", "cancelled")
 READ_SHARE = 0.55           # searching and reading may use this part of the budget; the rest is for judging and writing
+PAPER      = (14_000, 16_000)   # tokens read and written, about what the paper takes: this money is kept back for it
+STEP       = (8_000, 8_000)     # the same for one round of choosing, attacking or answering
 WEB_TOKENS = 40_000         # allowed for what one web search puts in front of the model
 MAX_TEXT   = 20_000
 PRICES     = "https://platform.claude.com/docs/en/about-claude/pricing"
@@ -101,6 +104,15 @@ def budget() -> float:
     return b
 
 
+def _cost(tokens: tuple) -> float:
+    p = prices()
+    return (tokens[0] * p["input"] + tokens[1] * p["output"]) / 1e6
+
+
+def paper_money() -> float:
+    return min(_cost(PAPER), 0.25 * budget())
+
+
 def limit(key: str) -> int:
     v = config.get().get(key)
     return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else int(config.DEFAULTS[key])
@@ -144,15 +156,18 @@ async def _tokens(kw: dict) -> int:
         return len(json.dumps(kw, default=str, ensure_ascii=False).encode()) // 2 + 2000
 
 
-async def send(r: Run, kw: dict, want: int, cap: int, web: int = 0):
-    """One request, paid from the budget. want: fewer output tokens than this aren't worth starting for."""
+async def send(r: Run, kw: dict, want: int, cap: int, web: int = 0, keep: float = 0):
+    """One request, paid from the budget. want: fewer output tokens than this aren't worth starting for.
+    keep: money that this request may not touch."""
     await gate(r)
     p, reads = prices(), await _tokens(kw)
     fixed = reads * p["input"] / 1e6 + web * (WEB_TOKENS * p["input"] / 1e6 + (p["web"] or 0))
-    left  = budget() - r.row["spent_usd"] - fixed
+    left  = budget() - r.row["spent_usd"] - fixed - keep
     room  = int(left * 1e6 / p["output"])
+    short = (f"What is left of the ${budget():.2f} budget is kept for the paper and isn’t enough for this step. Raise the budget to go on." if keep else
+             f"The budget of ${budget():.2f} is nearly used up. Raise it to go on.")
     if room < want:
-        raise Halt(f"The budget of ${budget():.2f} is nearly used up. Raise it to go on.")
+        raise Halt(short)
     kw = {**kw, "max_tokens": min(cap, room)}
     worst, paid = fixed + kw["max_tokens"] * p["output"] / 1e6, None
     begun = False
@@ -170,16 +185,18 @@ async def send(r: Run, kw: dict, want: int, cap: int, web: int = 0):
         if paid is not None or begun:
             store.add(r.tid, spent_usd=worst if paid is None else paid)
     if out.stop_reason == "max_tokens" and kw["max_tokens"] < cap:
-        raise Halt(f"The budget of ${budget():.2f} is nearly used up. Raise it to go on.")
+        raise Halt(short)
     return out
 
 
 async def call(r: Run, stage: str, content: str, check, *, effort="medium", want=3000, cap=12_000):
     """One stage's answer, checked. check(data, last) returns what to keep or raises Bad, which goes back to the model."""
     messages = [{"role": "user", "content": content}]
+    # An analysis has no paper, and Steve's objection may leave the one there is as it stands.
+    keep = 0 if stage in ("write", "challenge") or store.work(r.tid, "meta")["mode"] == "analyze" else paper_money()
     for attempt in range(3):
         out = await send(r, dict(model=model(), system=stages.prompt(stage), messages=messages, thinking={"type": "adaptive"},
-                                 output_config={"effort": effort, "format": {"type": "json_schema", "schema": stages.SHAPES[stage]}}), want, cap)
+                                 output_config={"effort": effort, "format": {"type": "json_schema", "schema": stages.SHAPES[stage]}}), want, cap, keep=keep)
         if out.stop_reason == "refusal":
             raise Halt("The model declined this step.")
         try:
@@ -338,6 +355,8 @@ async def do_search(r):
         for q in plan:
             q.pop("failed", None)           # try them again after a pause
         store.put(r.tid, "queries", plan)
+        if _read_share_used(r):
+            raise Halt(f"The budget of ${budget():.2f} is too small to search. Raise it to go on.")
         raise Halt(f"No source was found. {trouble or 'Try another topic'}.")
     if store.work(r.tid, "picks") is None:
         _say(r, f"Choosing what to read from {len(found)} sources")
@@ -352,7 +371,11 @@ async def do_search(r):
 
 
 def _read_share_used(r) -> bool:
-    return r.row["spent_usd"] >= READ_SHARE * budget()
+    b = budget()
+    share = READ_SHARE * b
+    if store.work(r.tid, "meta")["mode"] != "analyze":      # leave enough to choose, hear the critic once, answer and write
+        share = min(share, max(0.3 * b, b - paper_money() - 3 * _cost(STEP)))
+    return r.row["spent_usd"] >= share
 
 
 async def _web(r, query: str) -> list[dict]:
@@ -428,6 +451,8 @@ async def do_evidence(r):
         store.edit("sources", r.tid, sid, kind=got["kind"])
         store.put(r.tid, "dropped", dropped)
         store.put(r.tid, "methods", methods)
+    if not r.row["reads"] and any(k not in done for k in store.work(r.tid, "picks")) and _read_share_used(r):
+        raise Halt(f"The budget of ${budget():.2f} is too small to read anything. Raise it to go on.")
     store.change(r.tid, stage="judge" if store.work(r.tid, "map") else "choose")
 
 
@@ -451,7 +476,7 @@ async def do_critic(r):
     n = store.work(r.tid, "round", 0) + 1
     _say(r, f"A separate critic attacks the claim (round {n})")
     case = _case(r.tid)
-    d = await call(r, "critic", stages.blocks(THESIS=case, EVIDENCE=table(r.tid, quotes=True)),
+    d = await call(r, "critic", stages.blocks(QUESTION=r.row["question"], THESIS=case, EVIDENCE=table(r.tid, quotes=True)),
                    lambda d, _: stages.critic(d, {"T0", *(s["id"] for s in case["argument"])}), effort="high", want=4000)
     v = r.row["version"] * 100 + n                      # rounds of a later version don't mix with the first
     store.clear("objections", r.tid, round=v, raised_by="critic")
@@ -465,6 +490,9 @@ async def do_critic(r):
                 store.edit("objections", r.tid, o["id"], outcome="open", answer="Not answered: this was the last round.")
         return fail(r, f"After {n} rounds the critic still had a fatal objection: " + next(o["problem"] for o in d["objections"] if o["severity"] == "fatal"))
     store.change(r.tid, stage="repair")
+
+
+LAST = "This was the critic's last round. Keep the claim of DRAFT word for word, or reject it. Put what is doubtful in `scope` and `reasons`."
 
 
 def _whole(d: dict, stage: str, before: str, last: bool) -> dict:
@@ -483,9 +511,18 @@ async def do_repair(r, stage="repair"):
     last = stage == "repair" and store.work(r.tid, "round", 0) >= stages.MAX_ROUNDS
     if not mine:
         return store.change(r.tid, stage="write")
-    d = await call(r, stage, stages.blocks(CLAIMS=claims, DRAFT=_case(r.tid), EVIDENCE=rows,
+    # Too little for this answer and one more round: a new wording couldn't be checked, so the critic has had its last word.
+    # Not after a fatal objection: that has to be heard again, or the run pauses.
+    poor = (stage == "repair" and not last and "fatal" not in severity.values()
+            and budget() - r.row["spent_usd"] - paper_money() < 3 * _cost(STEP))
+    last = last or poor
+    d = await call(r, stage, (LAST + "\n\n" if last else "") + stages.blocks(QUESTION=r.row["question"], CLAIMS=claims, DRAFT=_case(r.tid), EVIDENCE=rows,
                                            OBJECTIONS=[{k: o[k] for k in ("id", "claim_ref", "problem", "severity")} for o in mine]),
                    lambda d, _: _whole(stages.repair(d, severity, {c["id"] for c in claims}, {e["id"] for e in rows}, before), stage, before, last), effort="high", want=4000)
+    if poor and d["action"] == "reject":
+        raise Halt("The claim can’t stay as it is, and the budget isn’t enough to have a new wording checked. Raise the budget to go on.")
+    if stage == "repair":
+        store.put(r.tid, "poor", poor)
     answers = {stages._ref(a["objection"], severity): a for a in d["answers"]}
     changed = d["action"] != "keep"
     if stage == "challenge" and not any(a["outcome"] == "accepted" for a in answers.values()):
@@ -541,6 +578,9 @@ async def do_write(r):
     used = {i for s in case["argument"] for i in s["evidence"]}
     said = store.work(r.tid, "said", {"confidence": "low", "reasons": []})
     level, caps = stages.confidence(said["confidence"], evidence, all_sources, [o for o in obj if o["outcome"] == "open"], used)
+    if store.work(r.tid, "poor"):
+        n = store.work(r.tid, "round", 0)
+        caps.append(f"The budget only allowed {n} round{'s' if n != 1 else ''} with the critic.")
     _say(r, "Writing the paper")
     d = await call(r, "write", stages.blocks(
         TOPIC=store.work(r.tid, "meta")["topic"], QUESTION=r.row["question"], THESIS=case, CONFIDENCE={"level": level, "reasons": said["reasons"] + caps},

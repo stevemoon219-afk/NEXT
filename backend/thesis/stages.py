@@ -52,7 +52,7 @@ SHAPES = {
                    rows=_list(_o(claim=_S, finding=_S, quote=_S, direction=_enum("for", "against", "mixed"),
                                  strength=_enum("strong", "moderate", "weak"), limits=_S))),
     "choose": _o(none_survived=_B, rival=_S, narrowed=_B, **_CASE, why=_S),
-    "critic": _o(objections=_list(_o(claim=_S, problem=_S, severity=_enum("fatal", "major", "minor"), would_answer=_S)), survives=_B, breaking_test=_S),
+    "critic": _o(objections=_list(_o(claim=_S, problem=_S, severity=_enum("fatal", "major", "minor"), would_answer=_S)), answers_question=_B, survives=_B, breaking_test=_S),
     "repair": _REPAIR, "challenge": _REPAIR,
     "write": _o(title=_S, sections=_list(_o(heading=_S, part=_enum("found", "concluded", "unknown", "other"), sentences=_list(_SENTENCE))),
                 one_page=_list(_SENTENCE), bubble=_S, questions=_list(_S), earlier_source={"type": ["string", "null"]}),
@@ -168,6 +168,11 @@ def critic(d, claim_ids: set[str]) -> dict:
         o["claim"] = "T0" if re.match(r"(the )?scope\b", o["claim"], re.I) else _ref(o["claim"], claim_ids)     # the scope is part of the main claim
     _known([o["claim"] for o in d["objections"]], claim_ids, "claim")
     d["objections"] = d["objections"][:5]
+    if not d["answers_question"]:                       # true or not, it isn't an answer: the claim can't stay
+        if not any(o["claim"] == "T0" and o["severity"] == "fatal" for o in d["objections"]):
+            d["objections"] = [{"claim": "T0", "problem": "The claim doesn’t answer the question that was asked.", "severity": "fatal",
+                                "would_answer": "A claim about the same things the question asks about."}] + d["objections"][:4]
+        d["survives"] = False
     return d
 
 
