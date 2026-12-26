@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld('nextDesktop', {
   publishState:      send('hud:state'),
   onVisibility:      on('hud:visibility'),
   onQuiet:           on('hud:quiet'),
+  onShow:            on('hud:show'),
+  getWanted:         () => ipcRenderer.invoke('hud:wanted'),
 });
 
 contextBridge.exposeInMainWorld('nextNotch', {

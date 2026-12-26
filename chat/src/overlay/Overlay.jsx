@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ARM_MS, reveal, timeLeft } from './logic.js';
 import { Disagree, Lock, Warn } from './Guard.jsx';
+import Task from './Task.jsx';
 import Teach, { Region, Tail } from './Teach.jsx';
 
 const SHIELD = 'M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z';
@@ -75,8 +76,9 @@ export default function Overlay({ bridge }) {
   }, [bridge, view]);
 
   const approvals = view.items.filter(i => i.kind === 'approve');
-  // An approval must never be covered by an explanation.
-  const taken = approvals.length ? [[innerWidth - view.inset.right - 16 - 372, 0, 388, view.inset.top + 28 + approvals.length * 330]] : [];
+  const tasks = view.items.filter(i => i.kind === 'task');
+  // An approval or a question must never be covered by an explanation.
+  const taken = approvals.length + tasks.length ? [[innerWidth - view.inset.right - 16 - 372, 0, 388, view.inset.top + 28 + approvals.length * 330 + tasks.length * 210]] : [];
   return (
     <>
       {view.tail && <Tail tail={view.tail} origin={view.origin} />}
@@ -86,6 +88,7 @@ export default function Overlay({ bridge }) {
       })}
       <main style={{ top: view.inset.top + 16, right: view.inset.right + 16 }}>
         {approvals.map(item => <Approval key={item.id} item={item} bridge={bridge} error={errors[item.id]} />)}
+        {tasks.map(item => <Task key={item.id} item={item} bridge={bridge} />)}
       </main>
       {view.region && <Region bridge={bridge} />}
     </>

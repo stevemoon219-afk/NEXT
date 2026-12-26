@@ -24,6 +24,7 @@ import requests
 import approvals
 import calc
 import config
+import observed
 import policy
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
@@ -82,6 +83,8 @@ async def execute(name: str, inputs: dict) -> str:
         return f"Unknown tool: {name}"
     if name in set(config.get().get("disabled_tools", [])):
         return f"Tool '{name}' is disabled in config."
+    st, kwargs, out = computer.current_state(), {}, ""
+    st.undo, st.checked, st.outcome, st.action, st.decision = None, False, "refused", None, None
     try:
         # Drop any keys the function does not accept (model may add extras)
         sig = inspect.signature(entry["fn"])
@@ -91,13 +94,25 @@ async def execute(name: str, inputs: dict) -> str:
         refusal = await _gate(name, kwargs)
         if refusal:
             return refusal
-        if entry["async"]:
-            out = await entry["fn"](**kwargs)
-        else:
-            out = await asyncio.to_thread(entry["fn"], **kwargs)
-        if getattr(out, "is_tool_image", False):
-            return out                  # computer.ToolImage carries a screenshot back to the model
-        return _redact(out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str))
+        computer.cursors.say(st.agent, await asyncio.to_thread(computer.doing, name, kwargs))
+        try:
+            if entry["async"]:
+                out = await entry["fn"](**kwargs)
+            else:
+                out = await asyncio.to_thread(entry["fn"], **kwargs)
+            if not getattr(out, "is_tool_image", False):    # computer.ToolImage carries a screenshot back to the model
+                out = _redact(out if isinstance(out, str) else json.dumps(out, ensure_ascii=False, default=str))
+        except Exception as e:
+            out = _redact(f"Tool error ({name}): {e}")
+        saved = await asyncio.to_thread(computer.after, name, kwargs, st.decision, st, out, st.action)
+        if st.recipe and not saved:
+            st.outcome = "failed"
+            return f"Tool error: the action log can't be written, so the recipe stops here. {out}"
+        if st.task.paused and name in computer.SCREEN_ACTS:     # Steve took the mouse in the middle of this
+            await computer.wait_if_paused(st)
+            st.outcome = "failed"
+            return computer.stopped_text(st) if st.halted else computer.TOOK_OVER_TEXT
+        return out
     except Exception as e:
         return _redact(f"Tool error ({name}): {e}")
 
@@ -105,34 +120,47 @@ async def execute(name: str, inputs: dict) -> str:
 async def _gate(name: str, kwargs: dict) -> str | None:
     """None if the tool may run now, otherwise the message the model gets instead."""
     st = computer.current_state()
+    await computer.wait_if_paused(st)
     if st.halted:
-        return computer.STOPPED_TEXT
+        return computer.stopped_text(st)
     if (problem := await asyncio.to_thread(computer.preflight, name, st)):
         return problem
 
     look = lambda: asyncio.to_thread(policy.check, name, kwargs, st, computer.probe)
-    d = await look()
+    d = st.decision = await look()
     if name in ("run_shell", "run_applescript") and d.tier > policy.READ and not st.active and d.tier < policy.NEVER:
         return f"Tool error: {computer.NEED_COUNT_TEXT}"
     if d.tier == policy.NEVER:
-        approvals.log(name, kwargs, d, st.agent, "gate", "refused")
+        approvals.log(name, kwargs, d, st.agent, "gate", "refused", st.task.id)
         return f"Refused: {d.reason} Don't try another way; tell Steve and let him do it himself."
-    if d.tier < policy.ASK:
+    d, refusal = observed.check(kwargs, d, st.task)
+    if refusal:
+        approvals.log(name, kwargs, d, st.agent, "gate", "refused: from text NEXT read", st.task.id)
+        return refusal
+    if (problem := computer.before(name, kwargs, d, st)):
+        return problem
+    if d.tier < policy.ASK and (not st.recipe or d.tier <= st.max_tier):
         if d.tier > policy.READ:
-            approvals.log(name, kwargs, d, st.agent, "gate", "allowed")
+            st.action = approvals.log(name, kwargs, d, st.agent, "recipe" if st.recipe else "gate", "allowed", st.task.id)
+            if st.recipe and not st.action:
+                return "Tool error: the action log can't be written, so the recipe stops here."
         return None
 
     key = (name, json.dumps(kwargs, sort_keys=True, default=str))
     if key in st.declined:
         return "Steve already declined this exact action. Don't ask again or try it another way."
+    computer.hand.forget()                  # Steve needs the mouse to answer: that isn't taking over
+    computer.cursors.say(st.agent, "Waiting for you")
     answer = await approvals.approvals.ask(name, d, st.agent, computer.COLORS.get(st.agent, "#FFFFFF"))
-    approvals.log(name, kwargs, d, st.agent, "steve", answer)
+    st.action = approvals.log(name, kwargs, d, st.agent, "steve", answer, st.task.id)
     if answer == approvals.STOPPED or st.halted:
-        return computer.STOPPED_TEXT
+        return computer.stopped_text(st)
     if answer == approvals.DENY:
         st.declined.add(key)
+        st.outcome = "declined"
         return "Steve declined. The action did not run. Don't try the same thing another way."
     if answer != approvals.ALLOW:
+        st.outcome = "no answer"
         return ("No answer from Steve within 2 minutes, so the action did not run. "
                 "Don't try the same thing another way. Tell him it's still waiting for his OK.")
     if name in policy.TARGETED:             # up to 2 minutes have passed: is it still the same control?
@@ -409,6 +437,8 @@ def _applescript(script: str) -> str:
       "Execute an AppleScript on macOS to control apps, read Calendar, etc.",
       {"script": {"type": "string"}}, ["script"])
 def run_applescript(script: str):
+    if re.fullmatch(r"\s*set volume output volume \d{1,3}\s*", script, re.I) and (was := actions.volume()) is not None:
+        computer.current_state().undo = {"do": "volume", "level": was}
     return _applescript(script)
 
 
@@ -419,7 +449,10 @@ def run_applescript(script: str):
       {"command": {"type": "string"}}, ["command"])
 def run_shell(command: str):
     res = run_child(command, timeout=30, shell=True)
-    return (res.stdout + res.stderr).strip()[:4000]
+    out = (res.stdout + res.stderr).strip()[:4000]
+    if res.returncode != 0 and policy.shell_tier(command) > policy.READ:
+        return f"Tool error: the command ended with code {res.returncode}. {out}"
+    return out
 
 
 @tool("read_file",
@@ -511,16 +544,28 @@ def _obsidian_read(path: str) -> str:
 def _obsidian_write(path: str, content: str) -> str:
     p = _obsidian_path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
+    new = not p.exists()
     p.write_text(content)
+    _note_undo(p, content, new, undo=new)               # an overwritten note can't be brought back
     return f"Saved: {p.relative_to(OBSIDIAN_VAULT)}"
+
+
+def _note_undo(p: Path, added: str, new: bool, undo: bool = True):
+    """Leave the way back, and read the note again: it is only saved if the words are there."""
+    st = computer.current_state()
+    st.checked = p.read_text(errors="replace").endswith(added)
+    if undo:
+        st.undo = {"do": "note", "path": str(p), "added": added, "new": new}
 
 
 def _obsidian_append(path: str, content: str) -> str:
     p = _obsidian_path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     existed = p.exists()
+    added = ("\n" if existed and not p.read_text().endswith("\n") else "") + content + "\n"
     with p.open("a") as f:
-        f.write(("\n" if existed and not p.read_text().endswith("\n") else "") + content + "\n")
+        f.write(added)
+    _note_undo(p, added, not existed)
     return f"Appended to: {p.relative_to(OBSIDIAN_VAULT)}"
 
 
@@ -604,6 +649,8 @@ def _load_extensions() -> list[str]:
     return loaded
 
 import computer  # noqa: E402,F401  registers the screen, mouse, keyboard and agent tools
+import actions   # noqa: E402,F401  move_file, open_app, place_window, undo
+import recipes   # noqa: E402,F401  draft_recipe, run_recipe
 
 EXTENSIONS = _load_extensions()
 

@@ -10,7 +10,7 @@ const DISPLAY_EVENTS = ['display-added', 'display-removed', 'display-metrics-cha
 const RETRY_MS = 3000;
 const DOUBLE_MS = 500;                        // the hotkey twice within this: draw a box
 const REGION_MS = 20000;                      // the box tool never stays open longer than this
-const HIDDEN_KINDS = new Set(['capture', 'look', 'tutor']);
+const HIDDEN_KINDS = new Set(['capture', 'look', 'tutor', 'recipes']);
 // Plain keys are taken only while a tour or the box tool is open.
 const KEYS = {
   teach: { 'Control+Option+Up': 'deeper', 'Control+Option+Down': 'simpler', 'Control+Option+Escape': 'close' },
@@ -22,12 +22,12 @@ const SHOWN_IN_STEALTH = new Set(['lock']);   // docs/overlay-spec.md section 5
 const HEADERS = { 'Content-Type': 'application/json', 'User-Agent': `NEXT Electron/${process.versions.electron}` };
 
 function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({}), log = console.warn,
-  onTutor = () => {}, getTutor = () => null, onLooking = () => {}, onTour = () => {}, onSpeak = () => {}, onNotice = () => {}, onLocks = () => {} }) {
+  onTutor = () => {}, getTutor = () => null, onLooking = () => {}, onTour = () => {}, onSpeak = () => {}, onNotice = () => {}, onLocks = () => {}, onRecipes = () => {} }) {
   const wins = new Map();                     // display id -> { win, ready, crashed }
   const placed = new Map();                   // item id -> display id, for items that don't name one
   let data = { version: -1, state: {} };
   let region = null, regionTimer = null, lastPress = 0;   // region: display id while Steve draws a box
-  let keysFor = null, keys = [], looking = false, touring = false, spoken = '', opened = null;
+  let keysFor = null, keys = [], looking = false, touring = false, spoken = '', opened = null, page = null;
   let stopped = false, paused = false, abort = null, wake = null;
   let typing = null;                          // the bubble window that has the keyboard, for typing a site's name
 
@@ -49,6 +49,8 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
     onLocks(items.filter(i => i.kind === 'lock'));
     if (typing && !items.some(i => i.kind === 'lock' && i.body.bubble)) endTyping();
     const tail = tutorTail(data.state?.tutor);
+    const recipes = data.state?.recipes;        // the backend asks for the Recipes page: once per request
+    if (recipes && recipes.open !== page) { page = recipes.open; onRecipes(recipes.recipe); }
     for (const id of placed.keys()) if (!data.state[id]) placed.delete(id);
     for (const [id, e] of wins) {
       if (!alive(e) || !e.ready) continue;
@@ -242,7 +244,7 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
       }
       if (item.kind === 'lock' && p.action === 'mistake') { startTyping(entryOf(e.sender)); return; }
       if (item.kind === 'lock' && p.action === 'cancel') { endTyping(); return; }
-      if (item.kind === 'disagree' || item.kind === 'warn' || item.kind === 'lock') { event({ id: item.id, type: 'action', action: p.action }); return; }
+      if (['disagree', 'warn', 'lock', 'task'].includes(item.kind)) { event({ id: item.id, type: 'action', action: p.action }); return; }
       if (item.kind !== 'approve') return;
       post(`/api/approvals/${encodeURIComponent(item.id)}`, { allow: p.action === 'allow_once' })
         .catch(err => { if (!e.sender.isDestroyed()) e.sender.send('overlay:failed', { id: item.id, error: err.message }); });

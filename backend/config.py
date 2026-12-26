@@ -48,6 +48,12 @@ DEFAULTS: dict = {
     "excluded_apps":    ["com.apple.Passwords", "com.apple.keychainaccess", "1Password", "Bitwarden", "LastPass",
                          "Dashlane", "Keeper Password Manager", "Enpass", "KeePassXC"],
 
+    # ── Guardian (docs/overlay-spec.md section 3) ───────────────────────────
+    "guard":            True,
+
+    # ── Recipes (docs/overlay-spec.md section 4) ─────────────────────────────
+    "recipes":          True,           # False: no trigger starts anything, and none can be run
+
     # ── Voice ────────────────────────────────────────────────────────────────
     "tts_engine":       "kokoro",     # kokoro (local) | edge (Microsoft neural voices; also used as fallback)
     "tts_voice":        "bm_daniel",

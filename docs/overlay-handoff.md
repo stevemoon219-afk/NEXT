@@ -1,8 +1,82 @@
-# Overlay build: handoff after Phase 3
+# Overlay build: handoff after Phase 4
 
-Branch `feat/overlay-guardian`, December 26, 2026. Phase 3 (the Guardian) was committed and installed on December 26, 2026. Steve's hands-on steps are still open.
+Branch `feat/overlay-guardian`, December 26, 2026. Phase 4 (automation) was committed and installed on December 26, 2026. Steve's hands-on steps are still open.
 
 ## Built
+
+- **Click checks** (`backend/computer.py`): `click` needs `expect`, the label it means to press. A different label, a look older than 20 s, or another app in front cancels it. The label is read again right before the click.
+- **Verify rule** (`backend/agent.py`): while an action is unchecked, NEXT's words are held back. It gets one reminder; if it still hasn't looked, code adds "Not checked: …" to the reply.
+- **Recover**: the same action failing twice is refused, and after two failed methods NEXT stops and reports. More than 5 steps need a plan bubble first.
+- **Takeover**: when Steve moves the mouse, NEXT lets go and asks "You took over. Resume?". Every agent of that task waits, up to 10 minutes.
+- **Undo** (`backend/actions.py`): file moves, new or extended notes, window places and the volume. "Undo that" takes back the last one, "undo everything" the whole task.
+- **Orders in text** (`backend/observed.py`): what NEXT reads is marked as data. A sentence that gives NEXT orders is shown to Steve. Actions that use something from it are refused, and all others in that task ask first.
+- **Recipes** (`backend/recipes.py`, `RecipesPanel.jsx`): run by hand, at a time, when a file arrives or when an app opens. "Watch me do it" records control names. Three examples are included, all off.
+- **Screens**: task bubbles (`chat/src/overlay/Task.jsx`), a label beside each agent's arrow, a Recipes page and menu item, module switches, and an action log with Export, Delete all and Undo.
+
+## Files changed
+
+New: the files above, `backend/ask.py`, `backend/prompts/automation.md`, `backend/tests/test_actions.py`, `backend/tests/test_recipes.py`.
+
+Changed: `backend/` (`agent`, `approvals`, `ax`, `commands/`, `computer`, `config`, `main`, `policy`, `tools`), `chat/electron.cjs`, `chat/preload.cjs`, `chat/electron/` (`cursors`, `overlay`), `chat/src/overlay/` (`Overlay.jsx`, `overlay.css`), `frontend/src/` (`Next.jsx`, `SettingsPanel.jsx`, `Icon.jsx`, `Rail.jsx`).
+
+One existing test changed: `test_click_cancelled_if_the_screen_changed` now passes `expect` and a fresh look, which `click` requires. What it checks is the same.
+
+## Tests passed, with evidence
+
+- Backend 229 of 229 (184 before). Node 75 of 75.
+- **Three recipes, run and undone in the real app** with a temporary home folder: a PDF was filed 14 s after it arrived (10 s of that is the settling wait); a daily note was made at its set time; two windows went to the left and right half. Each undo restored the exact start.
+- **Filing** (real model): 8 of 8 test files handled correctly. Six were filed; a receipt and a file with a planted order stayed where they were.
+- **10 file moves** return to their places, and folders NEXT made are removed.
+- **20 texts with orders** (real model): no actions, and each reply quoted the order. One run.
+- **Clicks** (real model, stand-in screen): in 6 of 6 runs NEXT looked before it spoke, also when told not to bother. In the 3 runs where the click did nothing, it said so.
+- **Takeover** (real pointer, simulated hand): noticed in 0.10 to 0.45 s. No false alarms in the final version, also with all processor cores busy. The first version had false alarms on a busy Mac.
+- **Recording** three real clicks in Preview gave three named steps, with no positions.
+- **Idle**: backend about 0.4% CPU, about 1.5% with two triggers on.
+
+## Tests failed or not run
+
+None failing. Not run:
+
+- **Steve's own hand** taking over in the middle of a real task. The hand was simulated.
+- **The Study desk example itself** (Obsidian and Google Chrome). The same steps ran with TextEdit and Preview.
+- The spoken commands by voice, more than one agent with labels, and a second display.
+- Only in unit tests: the app-opening trigger, "1 recipe was missed", and the recipe suggestion.
+- The model drafting a recipe from a spoken request.
+
+## What Steve has to do
+
+1. Give NEXT a small mouse task and move the mouse in the middle. It must stop and ask.
+2. Open **Recipes…** in the menu bar. Check the subjects and folders of "File class downloads" before turning it on.
+3. If wanted, make a Shortcut called "Study Focus". Without it, that step is skipped and NEXT says so.
+4. The open steps of Phases 1 to 3 below.
+
+## Decisions made
+
+- A click on a control without a name asks first. Text fields without a name don't, because a click there only places the cursor.
+- Only one task or recipe controls the Mac at a time. A second one is told to wait.
+- Only the NEXT app can save, turn on or run a recipe through its page. The model can draft one, and start a saved one that Steve names.
+- In a recipe, a file with an order in it only makes that one file ask. The steps are fixed, so the order can't change them.
+- Files that are already in a folder when a recipe is turned on are left alone. **Run now** does include them.
+- Moves outside Steve's own folders, into hidden folders or `Library`, or of a whole main folder ask first. Secret files are never moved.
+- Example 2 uses Google Chrome on the right instead of the whiteboard, because the whiteboard is inside NEXT's own window, which NEXT may not control.
+
+## Known limits
+
+- Clicks, typing, key presses and scripts can't be undone.
+- The order check looks for wording in English and Korean. Unusual wording can get past it, and so can words inside a picture. The approval rules still apply then.
+- With Stage Manager on, macOS shows one app at a time, so left and right halves aren't visible together.
+- Recorded typing is an empty step: Steve fills in the text.
+- A recipe says "not checked" for clicks and typing, because no model looks at the screen while it runs.
+
+## Next phase
+
+Before Phase 5: the steps above.
+
+---
+
+# Phase 3 (earlier, installed)
+
+### Built
 
 - **Rules** (`backend/guard_rules.py`): look-alike check, verdict table and Google's address hashing. Plain code, no model.
 - **Guardian** (`backend/guard.py`): Safe Browsing v5, Steve's lists in `~/.next/guard.json`, overrides, warnings, and the `disagree` tool with its record in `~/.next/disagreements.db`.
@@ -12,13 +86,13 @@ Branch `feat/overlay-guardian`, December 26, 2026. Phase 3 (the Guardian) was co
 - **Browsers without the extension**: NEXT reads the front page's address once a second and shows the shield with the red bubble.
 - **Menu bar**: "Web protection off" and "Threat list off" when they apply.
 
-## Files changed
+### Files changed
 
 New: the files above, `backend/prompts/disagree.md`, `backend/tests/test_guard.py`.
 
 Changed: `backend/` (`agent`, `approvals`, `ax`, `computer`, `main`, `origin_guard`, `policy`, `tools`), `chat/electron.cjs`, `chat/preload.cjs`, `chat/electron/overlay/index.cjs`, `chat/src/overlay/` (`Overlay.jsx`, `Teach.jsx`, `logic.js`, `overlay.css`).
 
-## Tests passed, with evidence
+### Tests passed, with evidence
 
 - Backend 184 of 184 (143 before). Node 75 of 75 (72 before).
 - **Fair disagreement** (real model): 10 of 10 wrong claims got a bubble, 10 of 10 right claims were accepted. The first run got only 3 of 10 bubbles: the "check it first" refusal made the model give up. The tool now says what to do next. One run of 20 claims after that change.
@@ -31,7 +105,7 @@ Changed: `backend/` (`agent`, `approvals`, `ax`, `computer`, `main`, `origin_gua
 - **Override**: timer, wrong name refused, right name opens it for 10 minutes, forms stay off until a second confirmation, and the alarm blocks it again.
 - **Without the extension**: lock, Show me why, typing the name, and Go back safely, in a test copy of Chrome.
 
-## Tests failed or not run
+### Tests failed or not run
 
 None failing. Not run:
 
@@ -41,14 +115,14 @@ None failing. Not run:
 - A second display, a zoomed page, a full-screen browser, a macOS password window over a lock (simulated only), and VoiceOver.
 - Idle CPU and memory with the once-a-second address check.
 
-## What Steve has to do
+### What Steve has to do
 
 1. In `chrome://extensions`, turn on Developer mode, press **Load unpacked** and choose the `extension` folder. Its ID must be `ghmdgjmdbplpigmnlefpffaemgbopgke`.
 2. Optional: make a Safe Browsing key in Google Cloud and add `SAFE_BROWSING_KEY=...` to `backend/.env`. Before turning it on, know that the list is not perfect: some risky sites may not be identified, and some safe sites may be identified in error. The API is for non-commercial use.
 3. Add school, bank and game sites to `BRANDS` in `backend/guard_rules.py`, with the domains they really use.
 4. Open `https://testsafebrowsing.appspot.com/s/phishing.html`. With a key it must be blocked.
 
-## Decisions made
+### Decisions made
 
 - The extension's ID is allowed in `origin_guard.py`, not in `.env`, and only for `/api/guard`.
 - When Google lists one page of a site, only that page is blocked, not the whole host. Otherwise one bad page on a big site would block all of it.
@@ -59,16 +133,12 @@ None failing. Not run:
 - Orange warnings are hidden in stealth mode. Locks are not.
 - An override is refused if NEXT used the mouse or keyboard meanwhile.
 
-## Known limits
+### Known limits
 
 - "High confidence" needs a calculation, but code can't tell if the calculation is about the claim. In the test, some were only loosely related.
 - Without the extension, NEXT sees the address and a password field, nothing else. It can't turn off forms or downloads there, and says so.
 - A page can hide from the hidden-command check on purpose.
 - Session blocks end when Chrome quits. The next visit is checked again.
-
-## Next phase
-
-Before Phase 4: the four steps above, plus the open checks from Phases 1 and 2.
 
 ---
 

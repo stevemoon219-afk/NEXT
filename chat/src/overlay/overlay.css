@@ -96,3 +96,13 @@ button:disabled { opacity: .5; }
 .guard form { margin-top: 12px; }
 .guard input { box-sizing: border-box; width: 100%; margin-top: 6px; padding: 9px 10px; font: 15px ui-monospace, Menlo, monospace; color: #fff; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .25); border-radius: 8px; }
 .guard input:disabled { opacity: .5; }
+
+/* Work NEXT is doing: plans, questions, recipes, "you took over". */
+.task { --edge: rgba(202, 213, 242, .8); }
+.task.ask, .task.warn { --edge: #ffb547; }
+.task.rec { --edge: #ff5d6c; }
+.task.rec path { fill: #ff5d6c; }
+.task ul { margin: 8px 0 0; padding: 0; max-height: 168px; overflow-y: auto; list-style: none; font-size: 13px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .3) transparent; }
+.task li { padding: 2px 0; overflow-wrap: anywhere; }
+.task footer { flex-wrap: wrap; }
+.task .x { margin-left: auto; padding: 4px 7px; background: transparent; border-color: transparent; }

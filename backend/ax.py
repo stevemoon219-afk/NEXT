@@ -487,6 +487,59 @@ def screen_elements(limit=60, budget=1.6) -> tuple[dict, list[dict]]:
     return {"app": app, "window": title, "host": next(iter(hosts), ""), "frame": bounds}, out
 
 
+# ── Controls by name ──────────────────────────────────────────────────────────
+
+def front_text(limit=6000, seconds=0.5) -> str:
+    """Words in the front window. "" if it is private. Used only to look for orders aimed at NEXT."""
+    try:
+        app = front()
+        if not app or excluded(app):
+            return ""
+        root = _root(app["pid"])
+        win = attr(root, "AXFocusedWindow") or attr(root, "AXMainWindow")
+        if win is None or PRIVATE_WINDOW.search(text_attr(win, "AXTitle", 200)):
+            return ""
+        page = web_page(app) if attr(win, "AXDocument") else None
+        if page and excluded(app, urlparse(page["url"]).hostname or ""):
+            return ""
+        got: list = []
+        _texts((page or {}).get("area") or win, got, limit, time.monotonic() + seconds)
+        return "\n".join(got)
+    except Exception:
+        return ""
+
+
+def control(app: str, name: str, role: str = ""):
+    """A control by its exact name, in the app's front window, then in its menus. None if there isn't one."""
+    want = name.strip().lower()
+    try:
+        if app:
+            pid = next((w["pid"] for w in windows() if app.lower() in ((a := app_of(w["pid"]))["name"].lower(), w["owner"].lower(), a["bundle"].lower())), None)
+        else:
+            pid = (front() or {}).get("pid")
+        if not pid or not want or is_own(app_of(pid)):
+            return None
+        root = _root(pid)
+
+        def match(el):
+            r = str(attr(el, "AXRole") or "")
+            return (not role or r == role) and r not in ("AXWindow", "AXApplication", "AXStaticText") and label_of(el).lower() == want
+        win = attr(root, "AXFocusedWindow") or attr(root, "AXMainWindow")
+        found = _search(win, match, 3000, 1.5) if win is not None and role != "AXMenuItem" else None
+        bar = attr(root, "AXMenuBar") if found is None else None
+        return found if bar is None else _search(bar, match, 3000, 1.5)
+    except Exception:
+        return None
+
+
+def press(el) -> bool:
+    """Press it, or put the cursor in it if it is a text field."""
+    AS = _as()
+    if str(attr(el, "AXRole") or "") in ("AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"):
+        return AS.AXUIElementSetAttributeValue(el, "AXFocused", True) == 0
+    return AS.AXUIElementPerformAction(el, "AXPress") == 0
+
+
 # ── Where things are ──────────────────────────────────────────────────────────
 
 def pointer() -> tuple[float, float]:

@@ -19,8 +19,8 @@ SECRET = re.compile(r"(?<!\w)\.env(?!\.example\b)(rc)?\b|\.ssh\b|\.aws\b|\.gnupg
                     r"|\.next/\w*\.db\b|Library/Keychains|login\.keychain|Login Data|Cookies\.binarycookies"
                     r"|(Chrome|Chromium|Brave-Browser|Edge|Firefox)\b.*\bcookies\b", re.I)
 # The gate itself, its answers and the rules it relies on.
-PROTECTED = re.compile(r"\b(policy|approvals|guard|guard_rules|origin_guard)\.py\b|\bguard\.json\b|\bextension/(manifest|worker|content|blocked)\b|backend/(tools|overlay)\.py\b|\bprompts/(modes/|\w+\.md)|backend/prompts\b"
-                       r"|/api/(approvals|control|overlay|guard)\b", re.I)
+PROTECTED = re.compile(r"\b(policy|approvals|guard|guard_rules|origin_guard)\.py\b|\bguard\.json\b|\b(ask|observed|actions|recipes)\.py\b|\.next/recipe|\bextension/(manifest|worker|content|blocked)\b|backend/(tools|overlay)\.py\b|\bprompts/(modes/|\w+\.md)|backend/prompts\b"
+                       r"|/api/(approvals|control|overlay|guard|recipes|actions)\b", re.I)
 SHELL_READ = {"ls", "pwd", "cat", "head", "tail", "wc", "grep", "stat", "file", "du", "df", "date",
               "whoami", "uname", "sw_vers", "ps", "mdfind", "mdls", "which", "echo", "sort", "cut"}
 SYSTEM_BIN = {".", "/bin", "/usr/bin", "/usr/sbin", "/sbin"}      # "." is a bare name such as `ls`
@@ -93,6 +93,32 @@ def label_tier(label: str) -> int:
     return ASK if RISKY_LABEL.search(label or "") else REVERSIBLE
 
 
+def move_tier(src: str, dst: str) -> tuple[int, str]:
+    """Moves inside Steve's own folders can be undone. Hidden folders, Library, apps and other places ask."""
+    home = Path.home().resolve()
+
+    def ordinary(p: Path) -> bool:
+        if p.is_relative_to("/Volumes"):
+            return len(p.parts) > 3 and not any(x.startswith(".") for x in p.parts)
+        if not p.is_relative_to(home):
+            return False
+        parts = p.relative_to(home).parts
+        if not parts or any(x.startswith(".") or x.lower().endswith(".app") for x in parts):
+            return False
+        return parts[0] != "Library" or parts[1:2] == ("Mobile Documents",)
+    s, d = Path(src).expanduser(), Path(dst).expanduser()
+    s, d = s.parent.resolve() / s.name, d.resolve()
+    if any(SECRET.search(f"{p}{end}") or PROTECTED.search(f"{p}{end}") for p in (s, d) for end in ("", f"/{s.name}")):
+        return NEVER, "This would move a secret file or part of NEXT's own safety rules."
+    if s.is_relative_to(Path(__file__).resolve().parent.parent):
+        return ASK, "This file is part of NEXT."
+    if not (ordinary(s) and ordinary(d)):
+        return ASK, "This is outside your own folders."
+    if s.parent == home and s.is_dir():
+        return ASK, "This is one of your main folders."
+    return REVERSIBLE, ""
+
+
 # ── One decision per tool call ────────────────────────────────────────────────
 
 @dataclass(frozen=True)
@@ -106,9 +132,9 @@ class Decision:
 
 READ_TOOLS = {"screenshot", "ui_elements", "control_status", "obsidian_read", "obsidian_search",
               "obsidian_list", "web_search", "search_image", "spotify", "disagree",
-              "settle_disagreement", "calculate", "lesson_step"}
-REVERSIBLE_TOOLS = {"remember", "obsidian_append", "clipboard_write", "move_file", "move_mouse", "scroll",
-                    "set_agents", "run_agents"}
+              "settle_disagreement", "calculate", "lesson_step", "show_plan", "draft_recipe"}
+REVERSIBLE_TOOLS = {"remember", "obsidian_append", "clipboard_write", "move_mouse", "scroll",
+                    "set_agents", "run_agents", "place_window", "undo", "run_recipe"}
 TARGETED = {"click", "press_element", "press_key", "type_text"}       # the target can change while Steve decides
 
 CHAT_APPS = re.compile(r"messages|메시지|mail|kakaotalk|카카오톡|discord|slack|MobileSMS|whatsapp|telegram", re.I)
@@ -116,12 +142,14 @@ TERMINALS = re.compile(r"terminal|터미널|iterm|warp|ghostty|kitty|alacritty",
 BROWSERS  = re.compile(r"safari|chrome|firefox|\barc\b|company\.thebrowser|edge|brave|opera", re.I)
 FORM_ROLES = {"AXTextField", "AXComboBox", "AXSearchField", "AXSecureTextField"}
 
+TEXT_ROLES = {"AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"}      # a click only puts the cursor there
+
 TITLES = {
     "run_shell": "Run a command", "run_applescript": "Run an AppleScript", "click": "Click",
     "press_element": "Press a control", "press_key": "Press a key", "type_text": "Type text", "drag": "Drag",
     "obsidian_write": "Overwrite a note", "forget": "Delete from memory", "update_config": "Change settings",
     "update_system_prompt": "Rewrite the system prompt", "fetch_url": "Open a web address",
-    "clipboard_read": "Read the clipboard",
+    "clipboard_read": "Read the clipboard", "move_file": "Move a file",
 }
 
 
@@ -172,6 +200,13 @@ def _base(name: str, i: dict, probe) -> tuple[int, str, str, str]:
         if SECRET.search(path) or SECRET.search(full):
             return NEVER, "This file holds passwords, keys or private history.", full, ""
         return READ, "", full, ""
+    if name == "move_file":
+        t, why = move_tier(str(i.get("src", "")), str(i.get("dst", "")))
+        return t, why, f"Move {i.get('src')}\nto {i.get('dst')}", ""
+    if name == "open_app":
+        if SECRET.search(str(Path(str(i.get("file") or "")).expanduser().resolve())):
+            return NEVER, "This file holds passwords, keys or private history.", text, ""
+        return READ, "", text, ""
     if name in ("obsidian_write", "obsidian_append"):
         p = probe.vault_path(str(i.get("path", "")))
         if p is None:
@@ -193,9 +228,11 @@ def _base(name: str, i: dict, probe) -> tuple[int, str, str, str]:
         target = f"{app}|{role}|{label}"
         if label is None:
             return ASK, "NEXT can't tell what is at that point.", f"Click at ({i.get('x')}, {i.get('y')})", target
-        if not label and role == "AXButton":
-            return ASK, "This button has no name, so NEXT can't tell what it does.", f"Click an unnamed button in {app}", target
-        return label_tier(label), f"The control is named “{label}”.", f"Click “{label or role}” in {app}", target
+        expect = str(i.get("expect") or "")
+        if not label and role not in TEXT_ROLES:
+            return max(ASK, label_tier(expect)), "Unknown target: this control has no name, so NEXT can't tell what it does.", \
+                f"Click something without a name in {app}" + (f" (NEXT expects “{expect}”)" if expect else ""), target
+        return max(label_tier(label), label_tier(expect)), f"The control is named “{label}”.", f"Click “{label or role}” in {app}", target
     if name == "press_key":
         t, why, target = _key_tier(str(i.get("keys", "")), probe)
         return t, why, f"Press {i.get('keys')} in {probe.front_app() or 'the front app'}", target

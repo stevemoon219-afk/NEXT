@@ -107,10 +107,11 @@ class Gate(Base):
 
     def test_click_cancelled_if_the_screen_changed(self):
         labels = iter([("Send", "AXButton", "Mail"), ("Delete", "AXButton", "Mail")])
+        self.st.looked = (time.monotonic(), C.probe.front_app())     # a click needs a fresh look and a label since Phase 4
         answer_with(AP.ALLOW)
         with patch.object(C.Probe, "label_at", lambda *a: next(labels)), \
              patch.object(C, "permissions", lambda: {}), patch.object(C, "_click_at") as click:
-            self.assertIn("screen changed", self.run_tool("click", x=1, y=1))
+            self.assertIn("screen changed", self.run_tool("click", x=1, y=1, expect="Send"))
         click.assert_not_called()
 
     def test_no_click_while_a_question_is_open(self):

@@ -22,8 +22,10 @@ import approvals
 import config
 import overlay
 import tools as T
+import recipes
 import computer as C
 import guard
+import observed
 
 _client = None
 
@@ -35,7 +37,9 @@ def _async_client():
 
 _PLACEHOLDERS = ("assistant_name", "callsign", "honorific", "user_name")
 CONTROL_PROMPT_PATH = T.SYSTEM_PROMPT_PATH.parent / "prompts" / "computer_control.md"
+AUTOMATION_PATH     = CONTROL_PROMPT_PATH.with_name("automation.md")
 STOPPED             = "Everything stopped."
+ENDED               = "Stopped. You have the mouse."
 KEEP_SCREENSHOTS    = 3      # older screenshots in the loop are replaced by a note, to save tokens
 
 
@@ -59,6 +63,7 @@ def system_blocks(intent: str, cfg: dict) -> list[dict]:
         extra.append("LONG-TERM MEMORY (facts you have stored):\n" + mem.strip())
     if cfg.get("computer_control", True) and CONTROL_PROMPT_PATH.exists():
         extra.append(_fill(CONTROL_PROMPT_PATH.read_text(), cfg))
+        extra.append(_fill(AUTOMATION_PATH.read_text(), cfg))
     if (rules := guard.prompt()):
         extra.append(_fill(rules, cfg))
     mode = T.mode_text(intent)
@@ -121,12 +126,40 @@ def _request_kwargs(cfg: dict, intent: str, messages: list, system=None, extra_d
     )
 
 
-def _tool_result(block, out) -> dict:
-    """tool_result for one call; a computer.ToolImage becomes an image plus its caption."""
+def _tool_result(block, out, task=None) -> dict:
+    """tool_result for one call; a computer.ToolImage becomes an image plus its caption.
+    What a tool read is marked as data, and checked for orders aimed at NEXT."""
     if getattr(out, "is_tool_image", False):
         return {"type": "tool_result", "tool_use_id": block.id, "content": out.content()}
-    return {"type": "tool_result", "tool_use_id": block.id,
-            "content": str(out), "is_error": str(out).startswith("Tool error")}
+    text = str(out)
+    bad  = text.startswith("Tool error")
+    if task and block.name in observed.READERS and text and not bad and not text.startswith("Refused"):
+        text = observed.mark(block.name, text, task)
+    return {"type": "tool_result", "tool_use_id": block.id, "content": text, "is_error": bad}
+
+
+def _fetched_text(block) -> str:
+    """The words of a page the server-side web_fetch opened."""
+    src = getattr(getattr(block.content, "content", None), "source", None)
+    data = getattr(src, "data", "")
+    return data if isinstance(data, str) and getattr(src, "type", "") == "text" else ""
+
+
+def _check_first(ctl) -> dict | None:
+    """The one reminder a reply gets when it wants to finish on work nobody has looked at."""
+    if not ctl.unverified or ctl.nudged or ctl.halted:
+        return None
+    ctl.nudged = True
+    done = "; ".join(u[2] for u in ctl.unverified[-6:])
+    return {"role": "user", "content": f"[A check by NEXT's code, not a message from Steve] You have not checked the result of: {done}. "
+                                       "Check it, or tell Steve it is unchecked. Your last text was not shown to him."}
+
+
+def _unchecked(ctl) -> str:
+    """Added by code, so an unchecked action is never reported as done."""
+    if not ctl.unverified:
+        return ""
+    return "\n\nNot checked: " + "; ".join(u[2] for u in ctl.unverified[-6:]) + "."
 
 
 def _has_picture(messages: list) -> bool:
@@ -163,11 +196,13 @@ async def run(message: str, screens: list[str], history: list[dict], intent: str
     if not remote:
         approvals.stop.resume()         # a new request from Steve at the Mac lifts an emergency stop
     ctl = C.begin_run(message, remote=remote)
+    ctl.task.said = "\n".join([m["content"] for m in history if m["role"] == "user" and isinstance(m["content"], str)] + [message])
     try:
         async for ev in _run(message, screens, history, intent, ctl):
             yield ev
     finally:
         ctl.finish()
+        recipes.finished(ctl)
 
 
 async def _run(message: str, screens: list[str], history: list[dict], intent: str, ctl):
@@ -187,11 +222,16 @@ async def _run(message: str, screens: list[str], history: list[dict], intent: st
     while True:
         rounds += 1
         if ctl.halted:
-            yield {"type": "error", "error": STOPPED}
+            yield {"type": "error", "error": ENDED if ctl.task.over else STOPPED}
             return
         if rounds > _round_limit(st, cfg, ctl):
+            if (rest := _unchecked(ctl)):
+                full_text += rest
+                yield {"type": "text", "text": rest}
             yield {"type": "error", "error": f"Tool loop exceeded {_round_limit(st, cfg, ctl)} rounds."}
             break
+        # While something is unchecked, words are held back: "Done" must not be shown before it is true.
+        hold, held = bool(ctl.unverified), ""
         try:
             with overlay.looking() if _has_picture(messages) else overlay.nothing():
                 async with _async_client().messages.stream(**_request_kwargs(cfg, intent, messages)) as stream:
@@ -199,6 +239,9 @@ async def _run(message: str, screens: list[str], history: list[dict], intent: st
                         if ctl.halted:
                             break
                         if event.type == "content_block_delta" and event.delta.type == "text_delta":
+                            if hold:
+                                held += event.delta.text
+                                continue
                             full_text += event.delta.text
                             yield {"type": "text", "text": event.delta.text}
                         elif event.type == "content_block_delta" and event.delta.type == "thinking_delta" and event.delta.thinking:
@@ -224,8 +267,20 @@ async def _run(message: str, screens: list[str], history: list[dict], intent: st
                 tool_log.append({"tool": b.name, "input": json.dumps(b.input)[:80], "out": "(server-side)"})
             elif b.type == "web_fetch_tool_result" and getattr(b.content, "url", None):
                 guard.note_opened(b.content.url)        # disagree() may cite only what was opened
+                observed.note(ctl.task, _fetched_text(b), b.content.url)
             elif b.type in ("code_execution_tool_result", "bash_code_execution_tool_result"):
                 ctl.worked_out = True                   # it ran a calculation
+
+        finishing = response.stop_reason not in ("refusal", "pause_turn", "tool_use")
+        if finishing and (reminder := _check_first(ctl)):
+            messages += ([{"role": "assistant", "content": response.content}] if response.content else []) + [reminder]
+            continue
+        if held:
+            full_text += held
+            yield {"type": "text", "text": held}
+        if finishing and (rest := _unchecked(ctl)):
+            full_text += rest
+            yield {"type": "text", "text": rest}
 
         if response.stop_reason == "refusal":
             yield {"type": "error", "error": "Declined by safety policy."}
@@ -251,7 +306,7 @@ async def _run(message: str, screens: list[str], history: list[dict], intent: st
             if b.name == "search_image" and str(out).startswith("http"):
                 media = str(out)
                 yield {"type": "media", "url": media}
-            results.append(_tool_result(b, out))
+            results.append(_tool_result(b, out, ctl.task))
         messages.append({"role": "user", "content": results})
         _prune_screenshots(messages)
         if full_text and not full_text.endswith("\n"):
@@ -289,9 +344,9 @@ async def run_worker(n: int, count: int, task: str) -> str:
     system = system_blocks("normal", cfg) + [{"type": "text", "text": WORKER_PREFACE.format(n=n, count=count)}]
     messages = [{"role": "user", "content": f"Task from Agent 1: {task}"}]
     limit = max(st["max_rounds"], int(cfg.get("computer_max_rounds", 40)))
-    text = ""
+    text, ctl = "", C.current_state()
     for _ in range(limit):
-        if C.current_state().halted:
+        if ctl.halted:
             return (text + "\n" if text else "") + STOPPED
         with overlay.looking() if _has_picture(messages) else overlay.nothing():
             response = await _async_client().messages.create(
@@ -301,12 +356,15 @@ async def run_worker(n: int, count: int, task: str) -> str:
             messages.append({"role": "assistant", "content": response.content})
             continue
         if response.stop_reason != "tool_use":
-            return text or "(no report)"
+            if (reminder := _check_first(ctl)):
+                messages += ([{"role": "assistant", "content": response.content}] if response.content else []) + [reminder]
+                continue
+            return (text or "(no report)") + _unchecked(ctl)
         messages.append({"role": "assistant", "content": response.content})
         results = []
         for b in response.content:
             if b.type == "tool_use":
-                results.append(_tool_result(b, await T.execute(b.name, b.input)))
+                results.append(_tool_result(b, await T.execute(b.name, b.input), ctl.task))
         messages.append({"role": "user", "content": results})
         _prune_screenshots(messages)
     return (text + "\n" if text else "") + f"Stopped after {limit} steps without finishing."

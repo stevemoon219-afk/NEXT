@@ -19,6 +19,10 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>
          transition: transform 220ms cubic-bezier(.2,.8,.2,1), opacity 160ms ease;
          filter: drop-shadow(0 1px 2px rgba(0,0,0,.45)); will-change: transform; }
   .cur.off { opacity: 0; }
+  .cur span { position: absolute; left: 26px; top: 26px; padding: 2px 8px; border-radius: 9px; border: 1.5px solid; white-space: nowrap;
+         background: rgba(12,16,30,.94); color: #ebf0fc; font: 600 12px/1.4 -apple-system, sans-serif; }
+  .cur span:empty { display: none; }
+  .cur.flip span { left: auto; right: 26px; }
 </style></head><body><script>
   const TIP_X = 17.1, TIP_Y = 3.4;   // tip of the path in CSS px at 32x28
   const els = {};
@@ -35,10 +39,14 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>
         el = els[id] = document.createElement('div');
         el.className = 'cur off';
         el.dataset.color = c.color;
-        el.innerHTML = svg(c.color);
+        el.innerHTML = svg(c.color) + '<span></span>';
         document.body.appendChild(el);
       }
-      if (el.dataset.color !== c.color) { el.dataset.color = c.color; el.innerHTML = svg(c.color); }
+      if (el.dataset.color !== c.color) { el.dataset.color = c.color; el.innerHTML = svg(c.color) + '<span></span>'; }
+      const tag = el.lastChild;
+      tag.textContent = c.label || '';         // may hold words from the screen: text only, never HTML
+      tag.style.borderColor = c.color;
+      el.classList.toggle('flip', c.x - ox > innerWidth - 220);
       el.style.transform = 'translate(' + (c.x - ox - TIP_X) + 'px,' + (c.y - oy - TIP_Y) + 'px)';
       el.classList.toggle('off', !c.visible);
     }

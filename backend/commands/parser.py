@@ -28,9 +28,15 @@ _GRAMMAR = [
     ("tutor",   True, r"open (?:the )?(?:tutor|big bubble)"),
     ("hover",   True,  r"hover teaching on|turn (?:on hover teaching|hover teaching on)"),
     ("hover",   False, r"hover teaching (?:off|of)|turn (?:off hover teaching|hover teaching off)"),
+    ("undo",    False, r"undo|undo (?:that|it|this|the last (?:one|thing|step|action))|take that back"),
+    ("undo",    True,  r"undo (?:all|all of (?:that|it|this)|everything|the whole (?:thing|task)|everything you (?:just )?did)"),
+    ("record",  True,  r"watch me(?: do (?:this|it|that))?|record (?:a|this|a new|the) (?:recipe|task)|record this|learn this from me"),
+    ("record",  False, r"(?:stop|finish|end) (?:the )?recording|(?:im )?done recording"),
+    ("recipes", True,  r"(?:open|show)(?: me)? (?:the |my )?recipes?"),
     ("clear",   True, r"(?:clear|close) (?:the |all )?bubbles?"),
     ("hud", False, rf"(?:hide|close) {_HUD}"),       # not "close next": that shuts NEXT down
 ]
+_RUN = re.compile(r"(?:run|start) (?:the |my )?recipe (.+)|(?:run|start) (?:the |my )?(.+) recipe")
 _GRAMMAR = [(c, v, re.compile(p)) for c, v, p in _GRAMMAR]
 
 
@@ -72,7 +78,7 @@ def tour_step(text: str) -> str | None:
 
 
 def match(text: str) -> dict | None:
-    """{"command": "stealth"|"hud"|"explain"|"tour"|"tutor"|"hover"|"clear", "value": bool}, or None
+    """{"command": "stealth"|"hud"|"explain"|"tour"|"tutor"|"hover"|"undo"|"record"|"recipes"|"clear", "value": bool}, or None
     if this is ordinary chat."""
     if not text or len(text) > 120:
         return None
@@ -82,6 +88,8 @@ def match(text: str) -> dict | None:
     if said in {f"open {n}" for n in names}:
         return {"command": "hud", "value": True}
     said  = _strip(said, (*_TRAIL, *names), lead=False)      # "stealth on, Next"
+    if (m := _RUN.fullmatch(said)):
+        return {"command": "recipe", "value": True, "name": m[1] or m[2]}
     for command, value, pattern in _GRAMMAR:
         if pattern.fullmatch(said):
             return {"command": command, "value": value}

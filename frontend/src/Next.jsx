@@ -11,6 +11,7 @@ import { SnippetCard, SessionCard } from "./components/shell/LeftColumn";
 import { TasksCard, ActivityCard } from "./components/shell/RightColumn";
 import MemoryPanel     from "./components/MemoryPanel";
 import SettingsPanel   from "./components/SettingsPanel";
+import RecipesPanel    from "./components/RecipesPanel";
 import { T, FONT_UI, FONT_HEAD, accentFor, hexRgb, rgba } from "./theme";
 import SchedulePanel   from "./components/SchedulePanel";
 import VaultGraph      from "./components/VaultGraph";
@@ -117,6 +118,7 @@ export default function Next() {
   const [showMap,       setShowMap]       = useState(false);
   const [showMemory,    setShowMemory]    = useState(false);
   const [showSettings,  setShowSettings]  = useState(false);
+  const [recipes,       setRecipes]       = useState(null);   // null = closed, otherwise { id } of the recipe to open
   const [winWidth,      setWinWidth]      = useState(() => (typeof window !== "undefined" ? window.innerWidth : 1280));
 
   // Electron menu-bar panel — this build is loaded at /hud/?widget=1 inside a frameless,
@@ -462,6 +464,7 @@ export default function Next() {
       if (intent !== "normal") resetMode();
       if (command === "stealth") { stealthRef.current = value; window.nextDesktop?.setStealth?.(value); }
       if (command === "hud") (value ? window.nextDesktop?.openHud : window.nextDesktop?.closeHud)?.();
+      if (command === "recipes") openRecipesRef.current?.();
       if (reply) { setStatus("SPEAKING"); speak(reply); }
       else { stopSpeak(); setStatus("STANDBY"); }
     };
@@ -841,15 +844,25 @@ export default function Next() {
   const RAIL = 64, TOP = 48, NAV = 72;   // shell geometry (px)
   const accent = accentFor(status, panelOpen ? mode : "normal");
   const accRgb = hexRgb(accent);
-  const overlayOpen = showMemory || showSettings;
+  const overlayOpen = showMemory || showSettings || !!recipes;
   const stageActive = contentActive || overlayOpen;
   const sidebarsVisible = showSidebars && !stageActive && winWidth >= 960;
+
+  const openRecipesRef = useRef(null);
+  useEffect(() => {
+    const d = window.nextDesktop;
+    if (!d?.getWanted) return;
+    const look = () => d.getWanted().then(w => { if (w?.page === "recipes") openRecipesRef.current?.(w.recipe); });
+    look();
+    return d.onShow(look);
+  }, []);
 
   // Escape closes the topmost open overlay or mode panel
   useEffect(() => {
     const onKey = e => {
       if (e.key !== "Escape") return;
       if (showSettings) { setShowSettings(false); return; }
+      if (recipes)      { setRecipes(null); return; }
       if (showMemory)   { setShowMemory(false); return; }
       if (showNews)     { setShowNews(false); return; }
       if (showResearch) { setShowResearch(false); return; }
@@ -863,15 +876,15 @@ export default function Next() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [showSettings, showMemory, showNews, showResearch, showSchedule, teachCanvas, showBoard, showMindMap, showMap, fieldMode, panelOpen, resetMode]);
+  }, [showSettings, recipes, showMemory, showNews, showResearch, showSchedule, teachCanvas, showBoard, showMindMap, showMap, fieldMode, panelOpen, resetMode]);
 
   const closeAll = () => {
     resetMode(); setFieldMode(false); setShowMap(false); setShowBoard(false); setShowMindMap(false);
-    setShowSchedule(false); setShowResearch(false); setShowNews(false); setShowMemory(false); setShowSettings(false);
+    setShowSchedule(false); setShowResearch(false); setShowNews(false); setShowMemory(false); setShowSettings(false); setRecipes(null);
     setTeachCanvas(false);
   };
   const navSelect = (id) => {
-    const wasOpen = { canvas: showBoard, content: showWorkspace, insights: showResearch, memory: showMemory, tasks: showSchedule, map3d: showMindMap, settings: showSettings }[id];
+    const wasOpen = { canvas: showBoard, content: showWorkspace, insights: showResearch, memory: showMemory, tasks: showSchedule, map3d: showMindMap, settings: showSettings, recipes: !!recipes }[id];
     closeAll();
     if (wasOpen) return;                       // second tap on an active destination = back home
     if (id === "canvas")   setShowBoard(true);
@@ -881,9 +894,12 @@ export default function Next() {
     if (id === "tasks")    setShowSchedule(true);
     if (id === "map3d")    setShowMindMap(true);
     if (id === "settings") setShowSettings(true);
+    if (id === "recipes")  setRecipes({ id: "" });
   };
+  // The menu, a voice command or a finished recording asks for the Recipes page.
+  openRecipesRef.current = (id = "") => { closeAll(); setRecipes({ id }); };
   const activeNav = showMindMap ? "map3d" : showBoard ? "canvas" : showWorkspace ? "content" : showResearch ? "insights"
-    : showMemory ? "memory" : showSchedule ? "tasks" : showSettings ? "settings" : "home";
+    : showMemory ? "memory" : showSchedule ? "tasks" : showSettings ? "settings" : recipes ? "recipes" : "home";
 
   return (
     <div style={{
@@ -1051,6 +1067,7 @@ export default function Next() {
       {showNews && <NewsScroll onClose={() => setShowNews(false)}/>}
       {showMemory && <MemoryPanel onClose={() => setShowMemory(false)} onSettings={() => navSelect("settings")} />}
       {showSettings && <SettingsPanel accent={accent} onClose={() => setShowSettings(false)} />}
+      {recipes && <RecipesPanel accent={accent} open={recipes.id} onClose={() => setRecipes(null)} />}
 
       {/* Media popups */}
       {mediaPopups.length > 0 && (

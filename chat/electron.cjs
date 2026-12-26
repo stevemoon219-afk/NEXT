@@ -268,6 +268,7 @@ function extraMenuItems() {
       label: 'Open at Login', type: 'checkbox', checked: state.launchAtLogin,
       click: item => { state = saveState({ launchAtLogin: item.checked }); try { app.setLoginItemSettings({ openAtLogin: item.checked }); } catch { /* unsigned dev build — unavailable until packaged */ } },
     },
+    { label: 'Recipes…', click: () => showRecipes() },
     { label: 'Open Full Window', click: createFullWindow },
   ];
 }
@@ -282,6 +283,14 @@ function toggleTutor() {
 ipcMain.on('tutor:open-topic', (_e, p) => {
   if (typeof p?.topic === 'string' && p.topic.trim()) tutor?.open({ topic: p.topic.trim().slice(0, 2000) });
 });
+/** Open the window on its Recipes page, at one recipe if there is an ID. The page fetches this when it's ready. */
+let wanted = null;
+function showRecipes(recipe = '') {
+  wanted = { page: 'recipes', recipe };
+  showPanel();
+  toPanel('hud:show');
+}
+ipcMain.handle('hud:wanted', () => { const w = wanted; wanted = null; return w; });
 ipcMain.on('hud:open', showPanel);
 ipcMain.on('hud:close', hidePanel);
 ipcMain.on('hud:state', (_e, s) => mirrorHud(s));
@@ -383,6 +392,7 @@ if (!gotLock) {
       preloadPath: path.join(__dirname, 'preload.cjs'),
       getMode: () => stealth.get(),
       onTutor: what => tutor.open(what),
+      onRecipes: showRecipes,
       getTutor: () => tutor.bounds(),
       onLooking: on => notch.send('notch:looking', { on }),
       onTour: on => notch.send('notch:tour', { on }),

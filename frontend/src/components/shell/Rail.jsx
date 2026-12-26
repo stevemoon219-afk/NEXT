@@ -10,6 +10,7 @@ const ITEMS = [
   { id: "insights", icon: "insights", label: "Insights" },
   { id: "memory",   icon: "memory",   label: "Memory" },
   { id: "tasks",    icon: "tasks",    label: "Tasks" },
+  { id: "recipes",  icon: "recipes",  label: "Recipes" },
 ];
 
 function RailItem({ id, icon, label, active, accent, onSelect }) {

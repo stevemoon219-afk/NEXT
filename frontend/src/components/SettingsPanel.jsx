@@ -54,6 +54,47 @@ const Tog = ({ k, v, set, accent }) => {
   );
 };
 
+/** What NEXT did on this Mac in the last 30 days: ~/.next/actions.db */
+function ActionLog() {
+  const [rows, setRows] = useState([]);
+  const [msg, setMsg] = useState("");
+  const call = async (path = "", method = "GET") => {
+    const r = await fetch(`${API}/api/actions${path}`, { method });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+    return r;
+  };
+  const load = () => call("?limit=8").then(r => r.json()).then(d => setRows(d.actions)).catch(e => setMsg(`The log can’t be read: ${e.message}`));
+  useEffect(() => { load(); }, []);
+  const act = work => async () => { try { setMsg(await work()); } catch (e) { setMsg(e.message); } load(); };
+  const save = act(async () => {
+    const url = URL.createObjectURL(await (await call("/export")).blob());
+    Object.assign(document.createElement("a"), { href: url, download: "next-actions.json" }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    return "Exported.";
+  });
+  const clear = () => {
+    if (window.confirm("Delete the whole action log? NEXT can’t undo earlier actions after that.")) act(async () => `Deleted ${(await (await call("", "DELETE")).json()).deleted} entries.`)();
+  };
+  return (
+    <>
+      {rows.length === 0 && <div style={{ fontSize: 12.5, color: T.textMuted }}>No actions yet.</div>}
+      {rows.map(r => (
+        <div key={r.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 0", borderBottom: `1px solid ${T.borderSub}`, fontSize: 12 }}>
+          <span style={{ color: T.textMuted, fontVariantNumeric: "tabular-nums" }}>{r.ts.slice(5, 16).replace("T", " ")}</span>
+          <span title={r.inputs} style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.tool.replaceAll("_", " ")}</span>
+          <span style={{ color: T.textSub }}>{r.undone_at ? "undone" : r.result.split(":")[0]}</span>
+          {r.can_undo && <Button style={{ padding: "3px 9px" }} onClick={act(async () => (await (await call(`/${r.id}/undo`, "POST")).json()).text)}>Undo</Button>}
+        </div>
+      ))}
+      <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12 }}>
+        <Button onClick={save}>Export</Button>
+        <Button onClick={clear} style={{ color: T.red }}>Delete all</Button>
+        <span role="status" style={{ fontSize: 12, color: T.textSub }}>{msg}</span>
+      </div>
+    </>
+  );
+}
+
 export default function SettingsPanel({ accent, onClose }) {
   const [cfg, setCfg] = useState(null);
   const [patch, setPatch] = useState({});
@@ -156,6 +197,17 @@ export default function SettingsPanel({ accent, onClose }) {
           </div>
         )}
       </div>
+
+      {cfg && (
+        <Panel title="Modules & action log" style={{ gridColumn: "1 / -1" }}>
+          <Row label="Guardian" hint="Site checks and corrections"><Tog k="guard" v={v} set={set} accent={accent} /></Row>
+          <Row label="Recipes" hint="Saved automations"><Tog k="recipes" v={v} set={set} accent={accent} /></Row>
+          <Row label="Hover teaching" hint="Hold Option and keep still"><Tog k="hover_teaching" v={v} set={set} accent={accent} /></Row>
+          <Row label="Read bubbles aloud"><Tog k="bubble_speak" v={v} set={set} accent={accent} /></Row>
+          <div style={{ fontSize: 12.5, color: T.text, margin: "14px 0 4px" }}>Last actions (kept for 30 days)</div>
+          <ActionLog />
+        </Panel>
+      )}
     </div>
   );
 }

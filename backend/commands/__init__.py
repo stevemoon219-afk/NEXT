@@ -35,7 +35,7 @@ def handle(text: str, remote: bool = False, images: bool = False) -> dict | None
     name, value, reply = cmd["command"], cmd["value"], ""
     if name in ("explain", "tour") and (remote or images):
         return None                          # about the conversation or the photo, not the Mac's screen
-    if name in ("tutor", "hover", "clear") and remote:
+    if name in ("tutor", "hover", "clear", "undo", "record", "recipes", "recipe") and remote:
         return _result(cmd, MAC_ONLY_REPLY)
     if name == "stealth":
         mode.mirror.set(value)
@@ -48,6 +48,20 @@ def handle(text: str, remote: bool = False, images: bool = False) -> dict | None
     elif name == "tutor":
         import tutor
         tutor.open_tutor()
+    elif name == "undo":
+        import actions
+        reply = actions.undo_task() if value else actions.undo_last()
+    elif name == "record":
+        import recipes
+        reply = recipes.recorder.start() if value else recipes.recorder.stop()
+    elif name == "recipes":
+        import recipes
+        recipes.show()
+    elif name == "recipe":
+        import recipes
+        if not (rid := recipes.by_name(cmd["name"])):
+            return None                      # not one of his: let the model work out what he means
+        reply = recipes.start_soon(rid)
     elif name == "clear":
         explain.clear()
     elif name == "hover":

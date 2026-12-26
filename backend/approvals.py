@@ -9,6 +9,7 @@ Approvals, the action log and the emergency stop.
 """
 import asyncio
 import concurrent.futures
+import contextlib
 import json
 import os
 import secrets
@@ -153,30 +154,65 @@ def log_path() -> Path:
     return Path.home() / ".next" / "actions.db"
 
 
-def log(tool: str, inputs: dict, decision: Decision, agent: int, decided_by: str, result: str):
-    """Never raises: a full disk must not turn into a second problem."""
+def now() -> str:
+    return datetime.now().isoformat()
+
+
+def _db():
+    path = log_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path, timeout=2)
+    db.row_factory = sqlite3.Row
+    db.execute(_SCHEMA)
+    os.chmod(path, 0o600)
+    return db
+
+
+def rows(where: str, args=(), limit: int = 50) -> list[dict]:
+    """Newest first. `where` is written in code, never taken from a request."""
+    try:
+        with _log_lock, contextlib.closing(_db()) as db:
+            return [dict(r) for r in db.execute(f"SELECT * FROM actions WHERE {where} ORDER BY ts DESC, rowid DESC LIMIT ?", (*args, limit))]
+    except Exception as e:
+        print(f"[actions.db] not read: {e}", flush=True)
+        return []
+
+
+def update(aid: str, **fields) -> bool:
+    """What came of an action: result, verified, undo_json, undone_at."""
+    try:
+        with _log_lock, contextlib.closing(_db()) as db, db:
+            db.execute(f"UPDATE actions SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?", (*fields.values(), aid))
+        return True
+    except Exception as e:
+        print(f"[actions.db] not updated: {e}", flush=True)
+        return False
+
+
+def delete_all() -> int:
+    with _log_lock, contextlib.closing(_db()) as db:
+        with db:
+            n = db.execute("DELETE FROM actions").rowcount
+        db.execute("VACUUM")
+        return n
+
+
+def log(tool: str, inputs: dict, decision: Decision, agent: int, decided_by: str, result: str, task_id: str = "") -> str | None:
+    """The ID of the new row, or None if it could not be saved. Never raises: a full disk must not turn into a second problem."""
     if tool == "type_text":                     # what was typed is private; its length is enough
         inputs = {"text": f"({len(str(inputs.get('text', '')))} characters)"}
     try:
-        with _log_lock:
-            path = log_path()
-            path.parent.mkdir(parents=True, exist_ok=True)
-            db = sqlite3.connect(path, timeout=2)
-            try:
-                with db:
-                    db.execute(_SCHEMA)
-                    db.execute("DELETE FROM actions WHERE ts < ?",
-                               ((datetime.now() - timedelta(days=LOG_DAYS)).isoformat(),))
-                    db.execute("INSERT INTO actions (id, ts, agent, tool, inputs_json, tier, decided_by, result) "
-                               "VALUES (?,?,?,?,?,?,?,?)",
-                               ("act_" + secrets.token_hex(6), datetime.now().isoformat(), agent, tool,
-                                json.dumps(inputs, ensure_ascii=False, default=str)[:4000],
-                                decision.tier, decided_by, result[:500]))
-            finally:
-                db.close()
-            os.chmod(path, 0o600)
+        aid = "act_" + secrets.token_hex(6)
+        with _log_lock, contextlib.closing(_db()) as db, db:
+            db.execute("DELETE FROM actions WHERE ts < ?", ((datetime.now() - timedelta(days=LOG_DAYS)).isoformat(),))
+            db.execute("INSERT INTO actions (id, ts, task_id, agent, tool, inputs_json, tier, decided_by, result) "
+                       "VALUES (?,?,?,?,?,?,?,?,?)",
+                       (aid, now(), task_id, agent, tool, json.dumps(inputs, ensure_ascii=False, default=str)[:4000],
+                        decision.tier, decided_by, result[:500]))
+        return aid
     except Exception as e:
         print(f"[actions.db] not logged: {e}", flush=True)
+        return None
 
 
 # ── Routes ────────────────────────────────────────────────────────────────────
