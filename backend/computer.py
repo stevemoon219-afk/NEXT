@@ -66,6 +66,7 @@ class RunState:
         self.agent     = agent          # which agent this loop is (1 leads)
         self.count     = count          # agents Steve asked for; None until set_agents
         self.started   = False          # cursor shown
+        self.worked_out = False         # calculate() gave a result in this run
         self.remote    = remote         # asked for from another device: every tier goes up by one
         self.declined: set = set()      # exact actions Steve said no to in this run
         stop = approvals.stop
@@ -303,7 +304,12 @@ def mouse_location() -> tuple[float, float]:
     return float(p.x), float(p.y)
 
 
+last_input = -1e9       # when NEXT last used the mouse or keyboard; a lock override checks it
+
+
 def _post(ev):
+    global last_input
+    last_input = time.monotonic()
     Q = _q()
     Q.CGEventPost(Q.kCGHIDEventTap, ev)
 
@@ -390,6 +396,11 @@ def _press(combo: str):
         Q.CGEventSetFlags(ev, flags)
         _post(ev)
         time.sleep(0.02)
+
+
+def tap(combo: str):
+    """One shortcut Steve asked for by clicking, such as Go back safely. Not a tool."""
+    _press(combo)
 
 
 def _type(text: str):
@@ -898,4 +909,4 @@ async def run_agents(tasks: list):
     return "\n\n".join(f"Agent {n}: {r}" for (n, _), r in zip(jobs, reports))
 
 
-WORKER_ONLY_TOOLS_OFF = ("run_agents", "set_agents")
+WORKER_ONLY_TOOLS_OFF = ("run_agents", "set_agents", "disagree", "settle_disagreement")

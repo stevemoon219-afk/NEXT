@@ -4,7 +4,7 @@
  * bundle. Items come from the backend (GET /api/overlay, long-polled). The windows never take
  * keyboard focus, and clicks pass through except while the pointer is over a bubble.
  */
-const { BrowserWindow, globalShortcut, ipcMain, screen } = require('electron');
+const { BrowserWindow, globalShortcut, ipcMain, screen, shell } = require('electron');
 
 const DISPLAY_EVENTS = ['display-added', 'display-removed', 'display-metrics-changed'];
 const RETRY_MS = 3000;
@@ -22,13 +22,14 @@ const SHOWN_IN_STEALTH = new Set(['lock']);   // docs/overlay-spec.md section 5
 const HEADERS = { 'Content-Type': 'application/json', 'User-Agent': `NEXT Electron/${process.versions.electron}` };
 
 function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({}), log = console.warn,
-  onTutor = () => {}, getTutor = () => null, onLooking = () => {}, onTour = () => {}, onSpeak = () => {}, onNotice = () => {} }) {
+  onTutor = () => {}, getTutor = () => null, onLooking = () => {}, onTour = () => {}, onSpeak = () => {}, onNotice = () => {}, onLocks = () => {} }) {
   const wins = new Map();                     // display id -> { win, ready, crashed }
   const placed = new Map();                   // item id -> display id, for items that don't name one
   let data = { version: -1, state: {} };
   let region = null, regionTimer = null, lastPress = 0;   // region: display id while Steve draws a box
   let keysFor = null, keys = [], looking = false, touring = false, spoken = '', opened = null;
   let stopped = false, paused = false, abort = null, wake = null;
+  let typing = null;                          // the bubble window that has the keyboard, for typing a site's name
 
   const alive = e => !!e && !e.win.isDestroyed();
   const entryOf = sender => [...wins.values()].find(e => alive(e) && e.win.webContents === sender);
@@ -45,12 +46,14 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
     const stealth = !!getMode().stealth;
     const visible = items.filter(i => !HIDDEN_KINDS.has(i.kind) && (!stealth || i.asked || SHOWN_IN_STEALTH.has(i.kind)));
     follow(items, visible, stealth);
+    onLocks(items.filter(i => i.kind === 'lock'));
+    if (typing && !items.some(i => i.kind === 'lock' && i.body.bubble)) endTyping();
     const tail = tutorTail(data.state?.tutor);
     for (const id of placed.keys()) if (!data.state[id]) placed.delete(id);
     for (const [id, e] of wins) {
       if (!alive(e) || !e.ready) continue;
       const drawing = region === id;
-      const mine = visible.filter(i => displayFor(i) === id && !(region && (i.kind === 'teach' || i.kind === 'tour')));
+      const mine = visible.filter(i => displayFor(i) === id && !(i.kind === 'lock' && !i.body.bubble) && !(region && (i.kind === 'teach' || i.kind === 'tour')));
       const area = screen.getAllDisplays().find(d => d.id === id);
       e.win.webContents.send('overlay:items', {
         items: mine, region: drawing, tail: tail?.display === id ? tail : null,
@@ -127,6 +130,14 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
     paint();
   }
 
+  /** Bubble windows never take the keyboard, except here: Steve has to type the site's name to open a lock. */
+  function startTyping(e) { typing = e; e.win.setFocusable(true); e.win.focus(); }
+  function endTyping() {
+    const e = typing;
+    typing = null;
+    if (alive(e)) { e.win.blur(); e.win.setFocusable(false); }
+  }
+
   function hide(e) {
     if (!alive(e)) return;
     if (e.win.isVisible()) e.win.hide();
@@ -182,7 +193,9 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
   // ── Backend ──────────────────────────────────────────────────────────────
   async function post(path, body) {
     const r = await fetch(backendUrl + path, { method: 'POST', headers: HEADERS, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+    return d;
   }
   const sleep = ms => new Promise(r => { const t = setTimeout(r, ms); wake = () => { clearTimeout(t); r(); }; });
 
@@ -221,8 +234,15 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
     },
     'overlay:action': (e, p) => {
       const item = entryOf(e.sender) && data.state[p?.id];
-      if (!item?.actions?.includes(p.action)) return;
+      if (!item || !(item.actions?.includes(p.action) || (item.kind === 'lock' && p.action === 'cancel'))) return;
       if (item.kind === 'teach' || item.kind === 'tour') { event({ id: item.id, type: 'action', action: p.action, choice: p.choice }); return; }
+      if (item.kind === 'disagree' && p.action === 'source') {
+        if (/^https?:\/\//i.test(item.body.source_url)) shell.openExternal(item.body.source_url);
+        return;
+      }
+      if (item.kind === 'lock' && p.action === 'mistake') { startTyping(entryOf(e.sender)); return; }
+      if (item.kind === 'lock' && p.action === 'cancel') { endTyping(); return; }
+      if (item.kind === 'disagree' || item.kind === 'warn' || item.kind === 'lock') { event({ id: item.id, type: 'action', action: p.action }); return; }
       if (item.kind !== 'approve') return;
       post(`/api/approvals/${encodeURIComponent(item.id)}`, { allow: p.action === 'allow_once' })
         .catch(err => { if (!e.sender.isDestroyed()) e.sender.send('overlay:failed', { id: item.id, error: err.message }); });
@@ -243,6 +263,13 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
     start() {
       for (const [ch, fn] of Object.entries(on)) ipcMain.on(ch, fn);
       ipcMain.handle('overlay:ready', e => { const w = entryOf(e.sender); if (w) { w.ready = true; setImmediate(paint); } });
+      // The override of a red bubble. The backend checks the timer, the name and that NEXT isn't typing.
+      ipcMain.handle('overlay:override', async (e, p) => {
+        const item = entryOf(e.sender) && data.state[p?.id];
+        if (item?.kind !== 'lock' || !['start', 'finish', 'trust'].includes(p.step)) return { error: 'That lock is gone.' };
+        try { return await post('/api/guard/override', { step: p.step, host: item.body.host, token: p.token, typed: p.typed }); }
+        catch (err) { return { error: err.name === 'TypeError' ? 'NEXT isn’t answering.' : err.message }; }
+      });
       syncDisplays();
       for (const ev of DISPLAY_EVENTS) screen.on(ev, syncDisplays);
       poll();
@@ -265,6 +292,7 @@ function createOverlay({ backendUrl, pageFile, preloadPath, getMode = () => ({})
       try { abort?.abort(); } catch { /* ignore */ }
       for (const [ch, fn] of Object.entries(on)) ipcMain.removeListener(ch, fn);
       ipcMain.removeHandler('overlay:ready');
+      ipcMain.removeHandler('overlay:override');
       for (const ev of DISPLAY_EVENTS) screen.removeListener(ev, syncDisplays);
       for (const e of wins.values()) if (alive(e)) e.win.destroy();
       wins.clear();

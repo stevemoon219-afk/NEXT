@@ -28,9 +28,10 @@ import vault
 import approvals
 import commands
 import explain
+import guard
 import overlay
 import tutor
-from origin_guard import OriginGuard, DEV_ORIGINS
+from origin_guard import EXTENSION_ORIGIN, OriginGuard, DEV_ORIGINS
 
 load_dotenv()
 
@@ -51,7 +52,8 @@ _AUTH_PATHS  = ("/tts", "/config", "/modes", "/vault",
 )
 
 # These show or control the Mac's screen, so they never answer another device.
-_LOCAL_ONLY  = ("/screenshot", "/api/explain", "/api/overlay", "/api/control/resume", "/api/tutor/open")
+_LOCAL_ONLY  = ("/screenshot", "/api/explain", "/api/overlay", "/api/control/resume", "/api/tutor/open",
+                "/api/guard")
 # These need the token even when NEXT_AUTH_TOKEN was never set, which means: refused.
 _TOKEN_ALWAYS = ("/api/approvals", "/api/control")
 _LOCAL_HOSTS  = ("127.0.0.1", "::1", "localhost")
@@ -90,7 +92,7 @@ app = FastAPI()
 # pre-flight OPTIONS requests are answered before auth is checked.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=CORS_ORIGINS,
+    allow_origins=[*CORS_ORIGINS, EXTENSION_ORIGIN],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -101,9 +103,11 @@ app.include_router(commands.router)      # /api/mode
 app.include_router(overlay.router)       # /api/overlay
 app.include_router(explain.router)       # /api/explain
 app.include_router(tutor.router)         # /api/tutor, /api/learner
+app.include_router(guard.router)         # /api/guard
 app.include_router(approvals.router)     # /api/approvals, /api/control
 
 app.router.on_startup.append(explain.start_hover)
+app.router.on_startup.append(guard.start)
 
 db = MemoryDB()
 

@@ -23,6 +23,7 @@ import config
 import overlay
 import tools as T
 import computer as C
+import guard
 
 _client = None
 
@@ -58,6 +59,8 @@ def system_blocks(intent: str, cfg: dict) -> list[dict]:
         extra.append("LONG-TERM MEMORY (facts you have stored):\n" + mem.strip())
     if cfg.get("computer_control", True) and CONTROL_PROMPT_PATH.exists():
         extra.append(_fill(CONTROL_PROMPT_PATH.read_text(), cfg))
+    if (rules := guard.prompt()):
+        extra.append(_fill(rules, cfg))
     mode = T.mode_text(intent)
     if mode:
         extra.append(_fill(mode, cfg))
@@ -219,6 +222,10 @@ async def _run(message: str, screens: list[str], history: list[dict], intent: st
         for b in response.content:
             if b.type == "server_tool_use":
                 tool_log.append({"tool": b.name, "input": json.dumps(b.input)[:80], "out": "(server-side)"})
+            elif b.type == "web_fetch_tool_result" and getattr(b.content, "url", None):
+                guard.note_opened(b.content.url)        # disagree() may cite only what was opened
+            elif b.type in ("code_execution_tool_result", "bash_code_execution_tool_result"):
+                ctl.worked_out = True                   # it ran a calculation
 
         if response.stop_reason == "refusal":
             yield {"type": "error", "error": "Declined by safety policy."}

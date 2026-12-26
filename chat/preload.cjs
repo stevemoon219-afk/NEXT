@@ -68,6 +68,7 @@ contextBridge.exposeInMainWorld('nextOverlay', {
   act:            send('overlay:action'),
   painted:        send('overlay:painted'),
   region:         send('overlay:region'),
+  override:       p => ipcRenderer.invoke('overlay:override', p),
 });
 
 contextBridge.exposeInMainWorld('nextTutor', {

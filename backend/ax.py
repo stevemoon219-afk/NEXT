@@ -16,6 +16,7 @@ import re
 import subprocess
 import tempfile
 import time
+from collections import deque
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -538,6 +539,72 @@ def avoid_frames() -> list[list[float]]:
     except Exception:
         pass
     return out
+
+
+# ── The page in a browser ─────────────────────────────────────────────────────
+
+def front() -> dict | None:
+    """The app in front, never NEXT itself."""
+    app = attr(_root(), "AXFocusedApplication")
+    found = app_of(pid_of(app)) if app is not None else None
+    if found and not is_own(found):
+        return found
+    return next((a for w in windows() if w["layer"] == 0 and not is_own(a := app_of(w["pid"]))), None)
+
+
+def _search(root, want, nodes: int, seconds: float):
+    """The first element for which want(el) is true, nearest first. None if it takes too long."""
+    queue, until = deque([root]), time.monotonic() + seconds
+    while queue and nodes and time.monotonic() < until:
+        el, nodes = queue.popleft(), nodes - 1
+        if want(el):
+            return el
+        queue.extend(attr(el, "AXChildren") or [])
+    return None
+
+
+def web_page(app: dict) -> dict | None:
+    """{"url", "title", "frame", "area"} of the page in the app's front window. No page text."""
+    root = _root(app["pid"])
+    win = attr(root, "AXFocusedWindow") or attr(root, "AXMainWindow")
+    whole = frame_of(win) if win is not None else None
+    if not whole:
+        return None
+    area = _search(win, lambda el: str(attr(el, "AXRole") or "") == "AXWebArea", 400, 0.4)
+    if area is None:
+        # Chrome leaves its pages out until something inside one is asked for by position.
+        el = _hit(root, whole[0] + whole[2] / 2, whole[1] + whole[3] * 0.6)
+        area = next((n for n in _up(el) if str(attr(n, "AXRole") or "") == "AXWebArea"), None)
+    url = attr(area, "AXURL") if area is not None else attr(win, "AXDocument")
+    f = frame_of(area) if area is not None else None
+    if f is None:                                       # only the address is known: everything below the toolbar
+        bar = _search(win, lambda el: str(attr(el, "AXRole") or "") == "AXTextField", 400, 0.2)
+        b = frame_of(bar) if bar is not None else None
+        top = b[1] + b[3] + 8 if b else whole[1] + 90
+        f = [whole[0], top, whole[2], whole[1] + whole[3] - top]
+    if not url:
+        return None
+    # Only the part inside the window: a page can be longer than what shows.
+    x, y = max(f[0], whole[0]), max(f[1], whole[1])
+    r, b = min(f[0] + f[2], whole[0] + whole[2]), min(f[1] + f[3], whole[1] + whole[3])
+    if r - x < 50 or b - y < 50:
+        return None
+    return {"url": str(url), "title": text_attr(win, "AXTitle", 200), "frame": [x, y, r - x, b - y], "area": area}
+
+
+def password_field(area) -> list[float] | None:
+    """Where the page's password field is, or None. What is typed in it is never read."""
+    if area is None:
+        return None
+    el = _search(area, lambda el: attr(el, "AXSubrole") == "AXSecureTextField", 1500, 0.4)
+    return frame_of(el) if el is not None else None
+
+
+def system_prompt_over(frame) -> bool:
+    """A macOS password or permission window touches this area."""
+    return any(w["owner"] in SYSTEM_PROMPTS and w["layer"] >= 0 and w["frame"][3] > 60
+               and w["frame"][0] < frame[0] + frame[2] and w["frame"][0] + w["frame"][2] > frame[0]
+               and w["frame"][1] < frame[1] + frame[3] and w["frame"][1] + w["frame"][3] > frame[1] for w in windows())
 
 
 class Follow:

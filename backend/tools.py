@@ -282,7 +282,9 @@ def mode_text(name: str) -> str:
       "factorial and comb. Exponents up to 100. No variables: put the numbers in.",
       {"expression": {"type": "string"}}, ["expression"])
 def calculate(expression: str):
-    return calc.show(calc.evaluate(expression))
+    out = calc.show(calc.evaluate(expression))
+    computer.current_state().worked_out = True      # lets disagree() be sure of a number
+    return out
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -368,6 +370,9 @@ def web_search(query: str):
       {"url": {"type": "string"}, "max_chars": {"type": "integer", "default": 6000}}, ["url"])
 def fetch_url(url: str, max_chars: int = 6000):
     r = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+    if r.ok:
+        import guard
+        guard.note_opened(url)
     text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", r.text, flags=re.S | re.I)
     text = re.sub(r"<[^>]+>", " ", text)
     text = re.sub(r"\s+", " ", text).strip()

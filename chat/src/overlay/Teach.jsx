@@ -12,7 +12,7 @@ const HINTS = {
   tour:  { next: '→', back: '←', close: 'Esc' },
 };
 
-const local = (f, o) => f && [f[0] - o.x, f[1] - o.y, f[2], f[3]];
+export const local = (f, o) => f && [f[0] - o.x, f[1] - o.y, f[2], f[3]];
 
 /** Outline, tail or line, and the bubble itself. Used for both explanations and tours. */
 export default function Teach({ item, view, bridge, taken }) {

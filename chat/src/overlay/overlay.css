@@ -74,3 +74,25 @@ button:disabled { opacity: .5; }
 .region { position: absolute; inset: 0; cursor: crosshair; background: rgba(0, 0, 0, .18); }
 .region p { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); padding: 10px 16px; font-size: 15px; color: rgba(235, 240, 252, .92); background: rgba(12, 16, 30, .94); border-radius: 14px; }
 .region i { position: absolute; box-sizing: border-box; border: 2px solid #4f8cff; background: rgba(79, 140, 255, .12); }
+
+/* The Guardian. Cyan: NEXT disagrees. Orange: be careful. Red: locked. Always with an icon and a word. */
+.disagree { --edge: #22d3ee; }
+.warn     { --edge: #ffb547; }
+.locked   { --edge: #ff5d6c; }
+.guard { width: 400px; max-height: 440px; }
+.locked.guard { width: 460px; max-height: 560px; }
+.guard .tail { border-color: var(--edge); }
+.layer .link { stroke: var(--edge, #4f8cff); }
+.locked .ring { stroke: #ff5d6c; }
+.guard h1 { font-size: 17px; }
+.locked h1 { font-size: 21px; line-height: 1.25; }
+.guard .text p + p { margin-top: 8px; }
+.guard .text .fair { font-size: 13px; color: rgba(202, 213, 242, .8); }
+.guard .text .error { color: #ff8a95; font-size: 13px; }
+.guard .address { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: rgba(255, 255, 255, .06); font: 13px/1.5 'JetBrains Mono', ui-monospace, Menlo, monospace; }
+.guard .address b { border-bottom: 2px solid var(--edge); }
+.guard ul { margin: 10px 0; padding-left: 20px; }
+.guard li { margin: 4px 0; }
+.guard form { margin-top: 12px; }
+.guard input { box-sizing: border-box; width: 100%; margin-top: 6px; padding: 9px 10px; font: 15px ui-monospace, Menlo, monospace; color: #fff; background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .25); border-radius: 8px; }
+.guard input:disabled { opacity: .5; }

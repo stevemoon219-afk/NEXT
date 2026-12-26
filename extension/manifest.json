@@ -1,0 +1,57 @@
+{
+  "manifest_version": 3,
+  "name": "NEXT Guard",
+  "version": "0.1.0",
+  "description": "Warns about dangerous pages, together with NEXT on this Mac.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsJyWkhalCJAl0wtHNFMqaf9jDJYv2EfR5rg43ySr1zatlPjRTxhdzh20aLHiMKFbtTMyere4CTNpWojZ5bTWc9IlWtrC/lU20Cmmhls7/6tiGXX3ornanGyaVTPosIU3uERy+uM3Ussm6pP0uci38MSG29mCGfJM4yLkNKEN+JKrRsP2v/Ij83nO2lb7cDU3Qj/MdtYrZVDxyHHStquMULyImVGcELdVeuqotd9BqZCxaHJQAXb5u4pasaMcLWKJ3DJXCZcjPTS8devzOQkGwJskUm+U4b+qwp791/6T1fVQ6/Fppkpk4E6BFxvZ0sizHpdc6X/8wTRniGxla3q9dQIDAQAB",
+  "minimum_chrome_version": "120",
+  "incognito": "not_allowed",
+  "permissions": [
+    "declarativeNetRequest",
+    "webNavigation",
+    "storage",
+    "downloads",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_title": "NEXT Guard"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "copied.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "blocked.html"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
+}

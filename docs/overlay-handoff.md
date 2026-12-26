@@ -1,8 +1,82 @@
-# Overlay build: handoff after Phase 2
+# Overlay build: handoff after Phase 3
+
+Branch `feat/overlay-guardian`, December 26, 2026. Phase 3 (the Guardian) was committed and installed on December 26, 2026. Steve's hands-on steps are still open.
+
+## Built
+
+- **Rules** (`backend/guard_rules.py`): look-alike check, verdict table and Google's address hashing. Plain code, no model.
+- **Guardian** (`backend/guard.py`): Safe Browsing v5, Steve's lists in `~/.next/guard.json`, overrides, warnings, and the `disagree` tool with its record in `~/.next/disagreements.db`.
+- **NEXT Guard** (`extension/`): the Chrome extension. It holds forms and downloads on unfamiliar sites for up to 0.8 s, locks dangerous pages, and shows `blocked.html`.
+- **Mac shield** (`chat/electron/shield/`): a dark pane over the page area only, with its own 500 ms heartbeat.
+- **Bubbles** (`chat/src/overlay/Guard.jsx`): cyan disagree, orange careful, red locked.
+- **Browsers without the extension**: NEXT reads the front page's address once a second and shows the shield with the red bubble.
+- **Menu bar**: "Web protection off" and "Threat list off" when they apply.
+
+## Files changed
+
+New: the files above, `backend/prompts/disagree.md`, `backend/tests/test_guard.py`.
+
+Changed: `backend/` (`agent`, `approvals`, `ax`, `computer`, `main`, `origin_guard`, `policy`, `tools`), `chat/electron.cjs`, `chat/preload.cjs`, `chat/electron/overlay/index.cjs`, `chat/src/overlay/` (`Overlay.jsx`, `Teach.jsx`, `logic.js`, `overlay.css`).
+
+## Tests passed, with evidence
+
+- Backend 184 of 184 (143 before). Node 75 of 75 (72 before).
+- **Fair disagreement** (real model): 10 of 10 wrong claims got a bubble, 10 of 10 right claims were accepted. The first run got only 3 of 10 bubbles: the "check it first" refusal made the model give up. The tool now says what to do next. One run of 20 claims after that change.
+- **Opinion limit**: no input to `disagree` makes anything but a level 1 bubble.
+- **Dangerous page**: Google's phishing, malware and unwanted software test pages open `blocked.html`. Mouse, Return and form submission are all stopped. **The threat list was a stand-in**, because there is no key yet.
+- **Way back**: works by keyboard, and with a real mouse click right after the block. The shield was up for 80 ms.
+- **False alarms**: 107 of 111 real sites loaded, none locked. One wrong orange warning (apple.stackexchange.com) was found and fixed; the 100-site rule test covers it.
+- **Offline**: the toolbar says "Not checked". The words "is safe" appear nowhere.
+- **Shield**: a real click doesn't reach the page under it and does again after. NEXT still quits.
+- **Override**: timer, wrong name refused, right name opens it for 10 minutes, forms stay off until a second confirmation, and the alarm blocks it again.
+- **Without the extension**: lock, Show me why, typing the name, and Go back safely, in a test copy of Chrome.
+
+## Tests failed or not run
+
+None failing. Not run:
+
+- **Google's real threat list.** It needs a key: `SAFE_BROWSING_KEY` in `backend/.env`.
+- **The extension in Steve's own Chrome.** It ran in Chrome for Testing with an empty profile.
+- **Safari, Firefox, Arc, Edge and Brave.** Only a test copy of Chrome was used for the no-extension lock.
+- A second display, a zoomed page, a full-screen browser, a macOS password window over a lock (simulated only), and VoiceOver.
+- Idle CPU and memory with the once-a-second address check.
+
+## What Steve has to do
+
+1. In `chrome://extensions`, turn on Developer mode, press **Load unpacked** and choose the `extension` folder. Its ID must be `ghmdgjmdbplpigmnlefpffaemgbopgke`.
+2. Optional: make a Safe Browsing key in Google Cloud and add `SAFE_BROWSING_KEY=...` to `backend/.env`. Before turning it on, know that the list is not perfect: some risky sites may not be identified, and some safe sites may be identified in error. The API is for non-commercial use.
+3. Add school, bank and game sites to `BRANDS` in `backend/guard_rules.py`, with the domains they really use.
+4. Open `https://testsafebrowsing.appspot.com/s/phishing.html`. With a key it must be blocked.
+
+## Decisions made
+
+- The extension's ID is allowed in `origin_guard.py`, not in `.env`, and only for `/api/guard`.
+- When Google lists one page of a site, only that page is blocked, not the whole host. Otherwise one bad page on a big site would block all of it.
+- Two additions to the spec's manifest: `action` for the toolbar mark, and `copied.js`, which runs inside pages to notice a hidden Terminal command being copied. It sends nothing.
+- The extension is not allowed in incognito windows.
+- `site_of` also knows endings such as `com.hk`. Stack Exchange, Fandom and Wikipedia are exempt from the look-alike check. On customer pages such as Slack or Okta, a known name plus a password field is orange, not red.
+- The Guardian writes its own plain sentences. The model isn't asked to explain a verdict, so there is nothing for a page to talk it into.
+- Orange warnings are hidden in stealth mode. Locks are not.
+- An override is refused if NEXT used the mouse or keyboard meanwhile.
+
+## Known limits
+
+- "High confidence" needs a calculation, but code can't tell if the calculation is about the claim. In the test, some were only loosely related.
+- Without the extension, NEXT sees the address and a password field, nothing else. It can't turn off forms or downloads there, and says so.
+- A page can hide from the hidden-command check on purpose.
+- Session blocks end when Chrome quits. The next visit is checked again.
+
+## Next phase
+
+Before Phase 4: the four steps above, plus the open checks from Phases 1 and 2.
+
+---
+
+# Phase 2 (earlier, installed)
 
 Branch `feat/overlay-guardian`, December 26, 2026. Phase 2 was committed and installed on December 26, 2026. Steve's hands-on checks are still open.
 
-## Built
+### Built
 
 - **Lessons** (`backend/tutor.py`): goal, diagnose, hook, teach, try, respond, transfer, close. The backend decides the step, so the model can't skip ahead. All seven modes work, with Derive as the default for math and physics.
 - **Learner records** (`backend/learner.py`): evidence, review dates and unfinished lessons in `~/.next/learner.db`. You can view and delete records on the tutor's start screen.
@@ -12,13 +86,13 @@ Branch `feat/overlay-guardian`, December 26, 2026. Phase 2 was committed and ins
 - **Reviews**: at most three, once a day, as a line in the opened island.
 - **Notes**: each lesson with a graded or taught step saves to `AI/lessons/YYYY-MM-DD-topic.md`.
 
-## Files changed
+### Files changed
 
 New: `backend/` (`calc`, `learner`, `tutor`, `prompts/tutor.md`, `prompts/tutor_rules.md`, `prompts/tutor_plan.md`, `tests/test_tutor.py`), `chat/electron/tutor/`, `chat/src/tutor/`, `chat/tutor.html`.
 
 Changed: `backend/` (`tools`, `main`, `explain`, `commands/__init__`, `tests/test_explain`), `chat/electron.cjs`, `chat/preload.cjs`, `chat/electron/overlay/index.cjs`, `chat/electron/stealth/` (`index`, `settings`, `tray`), `chat/src/notch/`, `chat/src/overlay/`, `chat/src/components/MessageBubble.jsx`, `chat/src/index.css`, `chat/public/sw.js`, `chat/vite.config.js`, `chat/package.json` (`katex`, the one allowed dependency), `frontend/src/Next.jsx`, `frontend/src/components/WhiteboardPanel.jsx`.
 
-## Tests passed, with evidence
+### Tests passed, with evidence
 
 - Backend 143 of 143 (96 before). Node 72 of 72 (56 before).
 - **Adapts after a wrong answer** (real model, real window): after "I drop the inside and only use the power rule", NEXT named the misconception, then taught the chain rule again as two amplifiers in series instead of repeating the balloon example.
@@ -27,7 +101,7 @@ Changed: `backend/` (`tools`, `main`, `explain`, `commands/__init__`, `tests/tes
 - **Whole app** (scratch copy, test backend): hotkey opens and closes it, "Deeper" opens it beside the target with a tail, whiteboard, pin, drawing, microphone hand-over between windows, emergency stop hides it at once, and it recovers when the backend goes down and comes back.
 - **Idle memory**: 102 MB for the bubble window and 113 MB for the tutor (limit 350 MB). Idle CPU read 0.0%.
 
-### Grading 20 solved problems, 10 with one planted mistake
+#### Grading 20 solved problems, 10 with one planted mistake
 
 | Setting | Mistakes found (need 9) | Correct work rejected (limit 1) |
 | --- | --- | --- |
@@ -38,11 +112,11 @@ Changed: `backend/` (`tools`, `main`, `explain`, `commands/__init__`, `tests/tes
 
 The first miss had the right feedback but no grade. The second was a broken reply. NEXT now asks again in both cases. The missing-grade fix is in the second version; the broken-reply fix came after these runs and is covered by a unit test only. I wrote the problems and the mistakes myself, so real homework may be harder.
 
-### Speed
+#### Speed
 
 With `claude-opus-5`, feedback on an answer starts after about 4 s and finishes in about 9 s (median). A new explanation takes 15 to 25 s, and a lesson's first question 8 to 19 s. The spec sets no targets for these.
 
-## Tests failed or not run
+### Tests failed or not run
 
 None failed. Not run, because they need Steve's hands or hardware:
 
@@ -54,7 +128,7 @@ None failed. Not run, because they need Steve's hands or hardware:
 - A real live test on screen (tested with simulated replies).
 - A second display, a full-screen app, and VoiceOver.
 
-## Decisions made
+### Decisions made
 
 - Hook and teach wait for **Continue**, so Steve sets the pace.
 - A concept moves one box per lesson, based on how the lesson ended, not once per answer.
@@ -66,15 +140,11 @@ None failed. Not run, because they need Steve's hands or hardware:
 - Photos and drawings are never saved. After a backend restart, a photo has to be sent again.
 - Three extra actions beyond the spec: `next`, `mode` and `resume`.
 
-## Known limits
+### Known limits
 
 - NEXT can still make a slip in its own text: in the product rule lesson it wrote 2 x 4 as 4 in a side question, and corrected itself a step later. Use **I disagree** when a number looks wrong.
 - After three misses NEXT tests a prerequisite, but doesn't start a separate lesson on it.
 - One lesson shows at a time. The others are under "Unfinished".
-
-## Next phase
-
-Before Phase 3: do the checks under "not run", plus the open ones from Phase 1. Phase 3 is the Guardian.
 
 ---
 

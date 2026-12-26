@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ARM_MS, reveal, timeLeft } from './logic.js';
+import { Disagree, Lock, Warn } from './Guard.jsx';
 import Teach, { Region, Tail } from './Teach.jsx';
 
 const SHIELD = 'M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z';
@@ -45,7 +46,8 @@ function Approval({ item, bridge, error }) {
   );
 }
 
-const POINTING = new Set(['teach', 'tour']);  // drawn next to their target; later phases add disagree, warn and lock
+// Drawn next to their target, or at the bottom of the screen without one.
+const POINTING = { teach: Teach, tour: Teach, disagree: Disagree, warn: Warn, lock: Lock };
 const START = { items: [], inset: { top: 0, right: 0 }, origin: { x: 0, y: 0 }, area: [0, 0, innerWidth, innerHeight] };
 
 export default function Overlay({ bridge }) {
@@ -78,8 +80,10 @@ export default function Overlay({ bridge }) {
   return (
     <>
       {view.tail && <Tail tail={view.tail} origin={view.origin} />}
-      {view.items.filter(i => POINTING.has(i.kind)).map(item =>
-        <Teach key={item.id} item={item} view={view} bridge={bridge} taken={taken} />)}
+      {view.items.filter(i => POINTING[i.kind]).map(item => {
+        const Bubble = POINTING[item.kind];
+        return <Bubble key={item.id} item={item} view={view} bridge={bridge} taken={taken} />;
+      })}
       <main style={{ top: view.inset.top + 16, right: view.inset.right + 16 }}>
         {approvals.map(item => <Approval key={item.id} item={item} bridge={bridge} error={errors[item.id]} />)}
       </main>

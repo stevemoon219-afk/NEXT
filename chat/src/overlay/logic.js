@@ -75,3 +75,5 @@ export function wedge(box, target) {
 }
 /** A rectangle from two corners, in any order. */
 export const rectOf = (a, b) => [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(a.x - b.x), Math.abs(a.y - b.y)];
+/** ["accounts.", "g00gle.com"]: what comes before the part that says who owns the page. */
+export const splitSite = (host, site) => (site && host?.endsWith(site) ? [host.slice(0, host.length - site.length), site] : ['', host || '']);

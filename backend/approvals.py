@@ -236,5 +236,6 @@ async def control_resume():
 
 @router.get("/api/control/heartbeat")
 async def heartbeat():
+    import guard
     return {"pid": os.getpid(), "stopped": stop.stopped, "boot": BOOT,
-            "hover": bool(config.get().get("hover_teaching"))}
+            "hover": bool(config.get().get("hover_teaching")), "guard": guard.status()}

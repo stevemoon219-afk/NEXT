@@ -19,8 +19,8 @@ SECRET = re.compile(r"(?<!\w)\.env(?!\.example\b)(rc)?\b|\.ssh\b|\.aws\b|\.gnupg
                     r"|\.next/\w*\.db\b|Library/Keychains|login\.keychain|Login Data|Cookies\.binarycookies"
                     r"|(Chrome|Chromium|Brave-Browser|Edge|Firefox)\b.*\bcookies\b", re.I)
 # The gate itself, its answers and the rules it relies on.
-PROTECTED = re.compile(r"\b(policy|approvals)\.py\b|backend/(tools|overlay)\.py\b|\bprompts/(modes/|\w+\.md)|backend/prompts\b"
-                       r"|/api/(approvals|control|overlay)\b", re.I)
+PROTECTED = re.compile(r"\b(policy|approvals|guard|guard_rules|origin_guard)\.py\b|\bguard\.json\b|\bextension/(manifest|worker|content|blocked)\b|backend/(tools|overlay)\.py\b|\bprompts/(modes/|\w+\.md)|backend/prompts\b"
+                       r"|/api/(approvals|control|overlay|guard)\b", re.I)
 SHELL_READ = {"ls", "pwd", "cat", "head", "tail", "wc", "grep", "stat", "file", "du", "df", "date",
               "whoami", "uname", "sw_vers", "ps", "mdfind", "mdls", "which", "echo", "sort", "cut"}
 SYSTEM_BIN = {".", "/bin", "/usr/bin", "/usr/sbin", "/sbin"}      # "." is a bare name such as `ls`
@@ -105,7 +105,8 @@ class Decision:
 
 
 READ_TOOLS = {"screenshot", "ui_elements", "control_status", "obsidian_read", "obsidian_search",
-              "obsidian_list", "web_search", "search_image", "spotify", "disagree", "calculate", "lesson_step"}
+              "obsidian_list", "web_search", "search_image", "spotify", "disagree",
+              "settle_disagreement", "calculate", "lesson_step"}
 REVERSIBLE_TOOLS = {"remember", "obsidian_append", "clipboard_write", "move_file", "move_mouse", "scroll",
                     "set_agents", "run_agents"}
 TARGETED = {"click", "press_element", "press_key", "type_text"}       # the target can change while Steve decides

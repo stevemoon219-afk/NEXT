@@ -24,6 +24,7 @@ const { createStealth } = require('./electron/stealth/index.cjs');
 const { createCursors } = require('./electron/cursors/index.cjs');
 const { createOverlay }   = require('./electron/overlay/index.cjs');
 const { createTutor }     = require('./electron/tutor/index.cjs');
+const { createShield, openPane } = require('./electron/shield/index.cjs');
 const { createEmergency } = require('./electron/overlay/emergency.cjs');
 
 const IS_DEV     = process.env.NODE_ENV === 'development';
@@ -52,6 +53,7 @@ let stealth     = null;
 let cursors     = null;   // agent cursors drawn while NEXT controls the Mac
 let overlay     = null;   // bubbles
 let tutor       = null;   // large tutor bubble
+let shield      = null;   // the pane over a dangerous page
 let emergency   = null;   // stop hotkey and heartbeat
 let quitting    = false;   // lets the panel really close on Quit instead of just hiding
 let panelWin     = null;
@@ -222,6 +224,7 @@ const STOP_TEXT = {
   failed:  "The backend would not close. Quit it in Activity Monitor (Python, uvicorn).",
 };
 function hideEverything() {
+  shield?.clear();
   overlay?.pause();
   cursors?.pause();
   tutor?.quiet();
@@ -247,8 +250,16 @@ async function toggleHover() {
   } catch { notch?.send('notch:notice', { text: "NEXT's backend isn't running." }); stealth?.refreshMenu(); }
 }
 
+// What the Guardian can't do right now. The backend knows: is the Chrome extension calling, is there a threat list key?
+let guardOff = '';
+function setGuard(g) {
+  const off = !g?.on ? '' : [!g.web && 'Web protection off (NEXT Guard isn’t running in Chrome)', !g.threats && 'Threat list off (no Safe Browsing key)'].filter(Boolean).join('|');
+  if (off !== guardOff) { guardOff = off; stealth?.refreshMenu(); }
+}
+
 function extraMenuItems() {
   return [
+    ...guardOff.split('|').filter(Boolean).map(label => ({ label, enabled: false })),
     {
       label: 'Keep on Top', type: 'checkbox', checked: state.alwaysOnTop,
       click: item => { state = saveState({ alwaysOnTop: item.checked }); panelWin?.setAlwaysOnTop(item.checked, 'floating'); },
@@ -364,7 +375,9 @@ if (!gotLock) {
       onDetached: () => overlay?.dropTail(),
       onHidden: () => { if (!notch?.window()?.isFocused()) yieldFocus(); },
     });
+    shield = createShield({ backendUrl: API, open: openPane });
     overlay = createOverlay({
+      onLocks: items => shield.update(items),
       backendUrl: API,
       pageFile: path.join(__dirname, 'dist', 'overlay.html'),
       preloadPath: path.join(__dirname, 'preload.cjs'),
@@ -379,8 +392,8 @@ if (!gotLock) {
     overlay.start();
     emergency = createEmergency({
       backendUrl: API, onHide: hideEverything, onReport: reportStop,
-      onLost: () => { overlay.clear(); },
-      onBeat: b => setHover(!!b.hover),
+      onLost: () => { overlay.clear(); setGuard(null); },
+      onBeat: b => { setHover(!!b.hover); setGuard(b.guard); },
     });
     emergency.start();
     try { app.setLoginItemSettings({ openAtLogin: state.launchAtLogin }); } catch { /* unsigned dev build — unavailable until packaged */ }
@@ -388,6 +401,6 @@ if (!gotLock) {
   });
 
   app.on('before-quit', () => { quitting = true; });
-  app.on('will-quit', () => { stealth?.destroy(); notch?.destroy(); cursors?.destroy(); overlay?.destroy(); tutor?.destroy(); emergency?.destroy(); globalShortcut.unregisterAll(); });
+  app.on('will-quit', () => { stealth?.destroy(); notch?.destroy(); cursors?.destroy(); overlay?.destroy(); shield?.destroy(); tutor?.destroy(); emergency?.destroy(); globalShortcut.unregisterAll(); });
   app.on('window-all-closed', () => { /* menu-bar app: stay resident when panel/full window close */ });
 }

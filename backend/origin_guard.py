@@ -6,6 +6,7 @@ stops it reading the answer, not causing the effect, so requests are refused her
 
   * Host must be one of ours (stops DNS rebinding).
   * Origin, when sent, must be the page's own host, a local dev server or CORS_ORIGINS.
+  * The one browser extension with a fixed ID, NEXT Guard, may use /api/guard and nothing else.
   * Without an Origin, a cross-site call to the API is refused unless it comes from the
     Electron app, whose notch island is a local file. Websites can't change the user agent.
 
@@ -15,6 +16,8 @@ from urllib.parse import urlsplit
 
 DEV_ORIGINS  = [f"http://{h}:{p}" for h in ("localhost", "127.0.0.1") for p in (8000, 5174, 5175)]
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+# From the public key in extension/manifest.json. Never allow all extensions.
+EXTENSION_ORIGIN = "chrome-extension://ghmdgjmdbplpigmnlefpffaemgbopgke"
 
 
 class OriginGuard:
@@ -37,6 +40,8 @@ class OriginGuard:
             return False
         origin = headers.get("origin", "").lower()
         if origin:
+            if origin == EXTENSION_ORIGIN:
+                return name in _LOCAL_HOSTS and path.startswith("/api/guard/")
             if origin in self.origins:
                 return True
             return origin in (f"http://{host}", f"https://{host}")
